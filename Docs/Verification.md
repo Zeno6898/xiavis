@@ -29,6 +29,8 @@ Swift 6.2.4 的 `swift test` 通过 16 项。原生 Swift 文件通过语法解�
 
 本轮 Cloud 为 Linux。可读取 Poki 中继状态，未执行手机操作。还没有真机安装、通知、耗电或温升结果。
 
+Windows 路线增加两项现场检查。先在私有仓库运行云端构建并核对 IPA 的校验值，再用 Windows 本地开发签名安装到 Duo，核对 App 标识和快捷指令是否注册成功。验证同一签名账号和 App 标识覆盖安装时能保留数据。 [Windows 安装步骤](WindowsDeployment.md)
+
 | 场景 | Duo 上需记录的观察 |
 | --- | --- |
 | 直装与独立存储 | 在原 Poki 安装存在时侧载xiavis，核对两 App 标识、版本与各自签名。分别启动，核对 Poki 历史开关，以及重签后xiavis记录和开关是否保留。 |

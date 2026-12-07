@@ -4,7 +4,11 @@ xiavis是个人使用的 iPhone 记录助手。它把授权页面和通知整理
 
 ## Duo 直装
 
-xiavis跟 Poki 一样通过开发签名侧载。独立 App 标识为 `local.xiaminger.ios`，使用自己的描述文件和沙盒。源码构建需要 Mac 和带 iOS 27.1 或更新 SDK 的 Xcode，以支持 Duo 内外屏的完整尺寸。
+xiavis使用开发签名侧载。工程 App 标识为 `local.xiaminger.ios`，使用自己的描述文件和沙盒。源码构建使用 iOS 27.1 或更新 SDK，以支持 Duo 内外屏的完整尺寸。
+
+**只有 Windows 时，使用私有仓库的 GitHub Actions 构建 IPA，再在 Windows 上通过 USB 签名安装。** 修改代码和构建都在云端完成。 [Windows 安装与云端维护](Docs/WindowsDeployment.md)
+
+### 有 Mac 时直接安装
 
 1. 在 Mac 的 Xcode 登录用于xiavis的 Apple 账号。用 USB 连接 Duo，解锁手机并完成信任和「开发者模式」。
 2. 在源码根目录运行 `xcrun devicectl list devices` 查看已连接设备，用 `xcodebuild -project XiaMingEr.xcodeproj -scheme XiaMingEr -showdestinations` 核对 Duo 硬件 UDID。

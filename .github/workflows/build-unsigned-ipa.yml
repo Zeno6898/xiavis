@@ -1,0 +1,90 @@
+name: Build unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: ${{ github.event.repository.private == true }}
+    runs-on: xcode-27
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check repository visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          visibility="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility')"
+          if [[ "$visibility" != private ]]; then
+            echo '::error::This workflow requires a private repository.'
+            exit 1
+          fi
+
+      - name: Check out source
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+
+      - name: Build unsigned Release app
+        run: |
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          if [[ ! "$sdk_version" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
+            echo '::error::Could not determine the iPhoneOS SDK version.'
+            exit 1
+          fi
+          sdk_major="${BASH_REMATCH[1]}"
+          sdk_minor="${BASH_REMATCH[2]}"
+          if (( 10#$sdk_major < 27 || (10#$sdk_major == 27 && 10#$sdk_minor < 1) )); then
+            echo '::error::iPhone Duo requires the iPhoneOS 27.1 SDK or newer for full-screen layout.'
+            exit 1
+          fi
+          xcodebuild -version
+          printf 'iPhoneOS SDK %s\n' "$sdk_version"
+          xcodebuild \
+            -project XiaMingEr.xcodeproj \
+            -scheme XiaMingEr \
+            -configuration Release \
+            -sdk "iphoneos$sdk_version" \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/XiaMingEr-build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
+            build
+
+      - name: Package and checksum IPA
+        run: |
+          app="$RUNNER_TEMP/XiaMingEr-build/Build/Products/Release-iphoneos/XiaMingEr.app"
+          staging="$RUNNER_TEMP/XiaMingEr-package"
+          artifacts="$RUNNER_TEMP/XiaMingEr-artifacts"
+          info="$app/Info.plist"
+          bundle_id="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$info")"
+          executable="$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$info")"
+          if [[ "$bundle_id" != local.xiaminger.ios || ! -f "$app/$executable" ]]; then
+            echo '::error::The build is missing the expected XiaMingEr app bundle.'
+            exit 1
+          fi
+          if [[ -e "$app/embedded.mobileprovision" || -e "$app/_CodeSignature" ]]; then
+            echo '::error::The build contains signing or provisioning files.'
+            exit 1
+          fi
+          mkdir -p "$staging/Payload" "$artifacts"
+          /usr/bin/ditto "$app" "$staging/Payload/XiaMingEr.app"
+          /usr/bin/ditto -c -k --norsrc --keepParent "$staging/Payload" "$artifacts/XiaMingEr-unsigned.ipa"
+          cd "$artifacts"
+          /usr/bin/shasum -a 256 XiaMingEr-unsigned.ipa > XiaMingEr-unsigned.ipa.sha256
+          /usr/bin/shasum -a 256 -c XiaMingEr-unsigned.ipa.sha256
+
+      - name: Upload private workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: XiaMingEr-unsigned-iOS
+          path: |
+            ${{ runner.temp }}/XiaMingEr-artifacts/XiaMingEr-unsigned.ipa
+            ${{ runner.temp }}/XiaMingEr-artifacts/XiaMingEr-unsigned.ipa.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3
