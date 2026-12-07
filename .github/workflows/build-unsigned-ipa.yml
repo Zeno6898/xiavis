@@ -1,4 +1,4 @@
-name: Build XiaMingEr Senses unsigned IPA
+name: Build xiavis preview
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 90
     env:
-      XIA_VERSION: 0.2.0
+      XIA_VERSION: 0.3.0
       XIA_BUNDLE_ID: local.xiaminger.ios
       XIA_APP_GROUP: group.local.xiaminger.ios
     defaults:
@@ -109,8 +109,27 @@ jobs:
       - name: Generate the external connection project
         run: |
           command -v xcodegen >/dev/null || brew install xcodegen
+          python3 native/ios-app/scripts/brand-xiavis.py
           native/ios-app/scripts/make-assets.sh
           xcodegen generate --spec native/ios-app/project-external.yml
+
+      - name: Test the data package
+        working-directory: .
+        run: swift test
+
+      - name: Try launching xiavis on an iPhone Duo simulator
+        id: duo-simulator
+        continue-on-error: true
+        run: bash native/ios-app/scripts/xiavis-simulator.sh
+
+      - name: Upload simulator screenshot
+        if: steps.duo-simulator.outputs.screen == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xiavis-duo-simulator
+          path: ${{ runner.temp }}/xiavis-duo.png
+          if-no-files-found: error
+          retention-days: 3
 
       - name: Build unsigned Release app
         run: |
@@ -159,18 +178,18 @@ jobs:
 
           with (app / "Info.plist").open("rb") as source:
               info = plistlib.load(source)
-          if info["CFBundleDisplayName"] != "待办":
+          if info["CFBundleDisplayName"] != "xiavis":
               raise SystemExit("Unexpected display name.")
           schemes = {scheme for item in info.get("CFBundleURLTypes", []) for scheme in item.get("CFBundleURLSchemes", [])}
           if schemes != {"xiaminger"}:
               raise SystemExit(f"Unexpected URL schemes: {schemes}.")
           PY
           mkdir -p "$staging/Payload" "$artifacts"
-          /usr/bin/ditto "$app" "$staging/Payload/XiaMingEr.app"
-          /usr/bin/ditto -c -k --norsrc --keepParent "$staging/Payload" "$artifacts/XiaMingEr-unsigned.ipa"
+          /usr/bin/ditto "$app" "$staging/Payload/xiavis.app"
+          /usr/bin/ditto -c -k --norsrc --keepParent "$staging/Payload" "$artifacts/xiavis-unsigned.ipa"
           cd "$artifacts"
-          /usr/bin/shasum -a 256 XiaMingEr-unsigned.ipa > XiaMingEr-unsigned.ipa.sha256
-          /usr/bin/shasum -a 256 -c XiaMingEr-unsigned.ipa.sha256
+          /usr/bin/shasum -a 256 xiavis-unsigned.ipa > xiavis-unsigned.ipa.sha256
+          /usr/bin/shasum -a 256 -c xiavis-unsigned.ipa.sha256
           printf 'Source commit %s\niPhoneOS SDK %s\nVersion %s (%s)\n' \
             "$GITHUB_SHA" "$XIA_IOS_SDK" "$XIA_VERSION" "$GITHUB_RUN_NUMBER" > BUILD.txt
           xcodebuild -version >> BUILD.txt
@@ -179,7 +198,7 @@ jobs:
       - name: Upload private workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: XiaMingEr-Senses-unsigned-iOS
+          name: xiavis-unsigned-iOS
           path: ${{ runner.temp }}/xia-senses-artifacts/
           if-no-files-found: error
           compression-level: 0

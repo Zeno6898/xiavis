@@ -23,8 +23,6 @@ struct PokiDetailsView: View {
     var revealedSearchEntryID: (String) -> UUID? = { _ in nil }
     var sessionStore: SessionStore = .shared
     @Binding var path: NavigationPath
-    @ObservedObject private var capture = HistoryCapture.shared
-    @ObservedObject private var lock = HistoryLock.shared
     /// Bumped when the chosen model changes, so the Models row's value redraws (ModelKeys is not observable).
     @State private var modelVersion = 0
 
@@ -32,22 +30,30 @@ struct PokiDetailsView: View {
     private static let lastRow = "details.lastRow"
 
     var body: some View {
-        let sensingStatus = capture.isRunning ? "感知运行中" : capture.enabled ? "等待感知连接" : "感知已关闭"
         NavigationStack(path: $path) {
             ScrollViewReader { scroll in
             List {
                 Section {
-                    PokiNameRow(mood: capture.isRunning ? .ready : .paused, status: sensingStatus)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityIdentifier("details.status")
-                    // Senses and Memory, one plain row each (the owner, Nov 20 2026: each showed twice
-                    // while f1a436ae's cards sat under these rows). Senses holds every sense, its
-                    // history and its ask bar; Memory holds the library and its ask bar.
-                    // With Screen History on, the system prompt comes first and Senses opens after it.
-                    UnlockLink(whenOff: true, go: { path.append(DetailsRoute.screenHistory) }) {
-                        SettingsRow(title: "Senses", symbol: "clock.arrow.circlepath", value: screenHistoryValue)
+                    NavigationLink(value: DetailsRoute.connection) {
+                        SettingsRow(title: "本地连接", symbol: "point.3.connected.trianglepath.dotted", value: connectionValue)
                     }
-                    .accessibilityIdentifier("details.senses")
+                    .accessibilityIdentifier("details.connection")
+                    NavigationLink(value: DetailsRoute.agents) {
+                        SettingsRow(title: "外部智能体", symbol: "link", value: agentsValue)
+                    }
+                    .accessibilityIdentifier("details.agents")
+                    NavigationLink {
+                        XiaHistoryPermissionsPage().settingsPage()
+                    } label: {
+                        SettingsRow(title: "App 权限", symbol: "slider.horizontal.3")
+                    }
+                    .accessibilityIdentifier("details.appPermissions")
+                    NavigationLink(value: DetailsRoute.screenHistorySettings) {
+                        SettingsRow(title: "采集设置", symbol: "rectangle.stack", value: screenHistoryValue)
+                    }
+                    .accessibilityIdentifier("security.screenHistory")
+                } header: {
+                    Group { SettingsHeader("连接和权限") }.settingsHeader()
                 }
 
                 // What Poki works with.
@@ -65,33 +71,7 @@ struct PokiDetailsView: View {
                     .accessibilityIdentifier("details.voice")
                 } header: {
                     Group {
-                        SettingsHeader("Nora")
-                    }
-                    .settingsHeader()
-                }
-
-                // What Poki may do and read, and who else may use it.
-                Section {
-                    // Approvals, Screen History, the Activity Log and Face ID & Passcode, a page each, right
-                    // here rather than under a Security row (the owner, Nov 21 2026). A row that leads
-                    // behind the lock asks the system prompt before it opens its page.
-                    UnlockLink(whenOff: true, go: { path.append(DetailsRoute.screenHistorySettings) }) {
-                        SettingsRow(title: "Screen History", symbol: "rectangle.stack",
-                                    value: AppLocalization.text(capture.enabled ? LocalizedStringResource("On") : LocalizedStringResource("Off")))
-                    }
-                    .accessibilityIdentifier("security.screenHistory")
-                    NavigationLink(value: DetailsRoute.history) {
-                        SettingsRow(title: "Activity Log", symbol: "list.bullet.rectangle")
-                    }
-                    .accessibilityIdentifier("details.activity")
-                    UnlockLink(go: { path.append(DetailsRoute.lockSettings) }) {
-                        SettingsRow(title: LocalizedStringKey(lock.biometricsName == "Touch ID" ? "Touch ID & Passcode" : "Face ID & Passcode"),
-                                    symbol: lock.biometricsSymbol, warns: !lock.biometricsReady)
-                    }
-                    .accessibilityIdentifier("security.lock")
-                } header: {
-                    Group {
-                        SettingsHeader("Safety and Access")
+                        SettingsHeader("本机助手")
                     }
                     .settingsHeader()
                 }
@@ -120,6 +100,13 @@ struct PokiDetailsView: View {
                         SettingsRow(title: "Language", symbol: "globe", value: LanguageSettingsView.selectionTitle)
                     }
                     .accessibilityIdentifier("details.language")
+                    NavigationLink(value: DetailsRoute.advanced) {
+                        SettingsRow(title: "高级与诊断", symbol: "stethoscope")
+                    }
+                    NavigationLink(value: DetailsRoute.history) {
+                        SettingsRow(title: "Activity Log", symbol: "list.bullet.rectangle")
+                    }
+                    .accessibilityIdentifier("details.activity")
                     NavigationLink(value: DetailsRoute.about) {
                         SettingsRow(title: "About", symbol: "info.circle")
                     }
@@ -186,7 +173,7 @@ struct PokiDetailsView: View {
                 case .approvals:
                     ApprovalsSettingsView()
                 case .screenHistorySettings:
-                    HistoryGate(whenOff: true) { ScreenHistorySettingsView() }
+                    ScreenHistorySettingsView()
                 case .lockSettings:
                     HistoryLockSettings()
                 case .appearance:
@@ -231,14 +218,10 @@ struct PokiDetailsView: View {
         return count == 0 ? nil : "\(count)"
     }
 
-    /// Setup first, then whether Poki is on.
     private var connectionValue: String {
-        if isSample { return AppLocalization.text(LocalizedStringResource("On")) }
-        if !model.setupReadyForUse {
-            return AppLocalization.text(LocalizedStringResource("Finish Setup"))
-        }
-        if !model.sessionOn { return AppLocalization.text(LocalizedStringResource("Off")) }
-        return model.ownerPaused ? AppLocalization.text(LocalizedStringResource("Paused")) : AppLocalization.text(LocalizedStringResource("On"))
+        if !model.loopback.isWorking { return "未连接" }
+        if model.pairingTrouble != nil { return "需要重新配对" }
+        return model.pairingPath == nil ? "待配对" : "已连接"
     }
 
     private var agentsValue: String {
@@ -520,7 +503,7 @@ private struct ConversationsSettingsView: View {
         switch author {
         case .you: return Text("You", tableName: "ConversationSearch")
         case .task: return Text("Task", tableName: "ConversationSearch")
-        case .poki: return Text(verbatim: "Poki")
+        case .poki: return Text(verbatim: "xiavis")
         case .browser: return Text("Browser", tableName: "ConversationSearch")
         case .agent(let name): return Text(verbatim: name)
         }
@@ -660,52 +643,47 @@ struct SetupSettingsPage: View {
     @Environment(AppModel.self) private var model
     @Environment(ChatModel.self) private var chat
     @Binding var path: NavigationPath
-    @State private var showsAutoUnlockPasscode = false
-
-    /// Why Poki could not start. A local task can start it; an outside agent can connect only once it is on.
-    private var failure: Text? {
-        if let failure = model.developerToolsFailure { return Text(failure).foregroundStyle(.red) }
-        guard !model.sessionOn, !model.sessionStarting else { return nil }
-        if let problem = model.problem {
-            return Text(verbatim: AppLocalization.bundle.localizedString(forKey: problem, value: problem, table: nil)).foregroundStyle(.red)
-        }
-        return nil
-    }
 
     var body: some View {
         List {
-            // The passcode note when a task's start is waiting on it (the system alert can be dismissed).
-            if model.passcodeConfirmationPending {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Enter Your Passcode Next").font(.allo(.headline))
-                        Text(AppModel.passcodeHeadsUpMessage).font(.allo(.subheadline))
-                    }
-                    Button("Continue") { model.continueAfterPasscodeHeadsUp() }
-                    Button("Cancel", role: .cancel) { model.cancelPasscodeHeadsUp() }
+            Section {
+                NavigationLink(value: SetupStep.loopback) {
+                    SettingsRow(title: "回环连接", symbol: "point.3.connected.trianglepath.dotted",
+                                value: model.loopback.isWorking ? "已连接" : "待连接")
                 }
-            } else if let failure {
-                Section {
-                    failure.font(.allo(.subheadline))
+                .accessibilityIdentifier("connection.loopback")
+                NavigationLink(value: SetupStep.pairing) {
+                    SettingsRow(title: "配对这台 iPhone", symbol: "link", value: pairingStatus)
                 }
-                .accessibilityIdentifier("connection.problem")
+                .accessibilityIdentifier("connection.pairing")
+                NavigationLink(value: SetupStep.developerMode) {
+                    SettingsRow(title: "开发者模式", symbol: "hammer")
+                }
+                Button("重新检测", systemImage: "arrow.clockwise") {
+                    model.loopback.check()
+                    Task { _ = await model.verifyPairing(force: true) }
+                }
+            } footer: {
+                Text("读页面和读取 App 名单时需要回环与配对。可以复用已有代理提供的本机回环。")
             }
-
-            if model.supportsAutoUnlock {
-                AutoUnlockSection(setting: model.autoUnlock, canEnable: model.supportsAutoUnlock,
-                                  showsPasscode: $showsAutoUnlockPasscode)
+            Section {
+                NavigationLink {
+                    LoopbackShortcutPage().settingsPage()
+                } label: {
+                    SettingsRow(title: "断线恢复", symbol: "arrow.clockwise")
+                }
+            } footer: {
+                Text("这里可选配重连快捷指令和 Wi-Fi 切换触发。")
             }
-
-            // The setup list the guide's last page shows, with Guide Me (onboarding). Show Ready is gone
-            // (Security, Nov 21 2026: no Show Ready switch).
-            SetupSections(path: $path, guideMe: true)
         }
-        .navigationTitle(AppLocalization.text("Setup"))
+        .navigationTitle("本地连接")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.loopback.resume(); model.diskImage.notice() }
-        .sheet(isPresented: $showsAutoUnlockPasscode) {
-            AutoUnlockPasscodeForm(setting: model.autoUnlock)
-        }
+    }
+
+    private var pairingStatus: String {
+        if model.pairingTrouble != nil { return "需要重新配对" }
+        return model.pairingPath == nil ? "未配对" : "已保存"
     }
 }
 
@@ -1232,8 +1210,8 @@ struct AgentsAndRelayView: View {
             }
 
             Section {
-                Toggle("允许已连接的 Nora 读取今日待办", isOn: $allowTodoReading)
-                Toggle("允许已连接的 Nora 新增待办", isOn: $allowTodoCreation)
+                Toggle("允许已连接的外部智能体 读取今日待办", isOn: $allowTodoReading)
+                Toggle("允许已连接的外部智能体 新增待办", isOn: $allowTodoCreation)
             } header: {
                 SettingsHeader("待办权限")
             } footer: {

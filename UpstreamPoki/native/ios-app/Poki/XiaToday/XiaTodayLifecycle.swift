@@ -20,6 +20,7 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
     static let shared = XiaTodayLifecycle()
     private static let regionPrefix = "xia.today.place."
     private static let noticePrefix = "xia.today.reminder."
+    private static let travelNoticePrefix = "xia.travel.arrival."
 
     private struct Anchor: Codable {
         let placeID: UUID
@@ -51,6 +52,10 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private let manager = CLLocationManager()
     @ObservationIgnored private let notifications = UNUserNotificationCenter.current()
     @ObservationIgnored private let store = XiaTodayStore.shared
+    @ObservationIgnored private var authorizationRequest: CheckedContinuation<CLAuthorizationStatus, Never>?
+    @ObservationIgnored private var authorizationInitial: CLAuthorizationStatus?
+    @ObservationIgnored private var authorizationTimeout: Task<Void, Never>?
+    @ObservationIgnored private var configuringAnchor = false
     @ObservationIgnored private var locationRequest: CheckedContinuation<CLLocation, any Error>?
     @ObservationIgnored private var locationTimeout: Task<Void, Never>?
     @ObservationIgnored private var refreshing = false
@@ -82,18 +87,22 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
         let available = mode == .visits ? CLLocationManager.significantLocationChangeMonitoringAvailable()
             : CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
         guard available else { throw SetupError.unavailable }
-        switch manager.authorizationStatus {
-        case .authorizedAlways: break
-        case .notDetermined:
-            manager.requestWhenInUseAuthorization()
-            throw SetupError.authorization
-        case .authorizedWhenInUse:
-            manager.requestAlwaysAuthorization()
-            throw SetupError.authorization
-        default: throw SetupError.authorization
+        guard !configuringAnchor else { throw SetupError.busy }
+        configuringAnchor = true
+        defer { configuringAnchor = false }
+        var authorization = manager.authorizationStatus
+        if authorization == .notDetermined {
+            authorization = await waitForAuthorization(from: authorization) {
+                manager.requestWhenInUseAuthorization()
+            }
         }
+        if authorization == .authorizedWhenInUse {
+            authorization = await waitForAuthorization(from: authorization) {
+                manager.requestAlwaysAuthorization()
+            }
+        }
+        guard authorization == .authorizedAlways else { throw SetupError.authorization }
         guard manager.accuracyAuthorization == .fullAccuracy else { throw SetupError.accuracy }
-        guard locationRequest == nil else { throw SetupError.busy }
 
         let location = try await withCheckedThrowingContinuation { continuation in
             locationRequest = continuation
@@ -116,6 +125,29 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
                            longitude: location.coordinate.longitude, radius: radius, mode: mode))
         try saveAnchors(next)
         reconcileLocation()
+        if mode == .arrivals { reportTravelArrival(placeID: placeID) }
+    }
+
+    private func waitForAuthorization(from initial: CLAuthorizationStatus, request: () -> Void) async -> CLAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            authorizationRequest = continuation
+            authorizationInitial = initial
+            authorizationTimeout = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(30))
+                guard !Task.isCancelled, let self else { return }
+                self.finishAuthorization(self.manager.authorizationStatus)
+            }
+            request()
+        }
+    }
+
+    private func finishAuthorization(_ status: CLAuthorizationStatus) {
+        let request = authorizationRequest
+        authorizationRequest = nil
+        authorizationInitial = nil
+        authorizationTimeout?.cancel()
+        authorizationTimeout = nil
+        request?.resume(returning: status)
     }
 
     func stopMonitoring(_ placeID: UUID) throws {
@@ -240,7 +272,12 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
         } catch { locationError = error.localizedDescription }
     }
 
-    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) { reconcileLocation() }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        reconcileLocation()
+        if let initial = authorizationInitial, manager.authorizationStatus != initial {
+            finishAuthorization(manager.authorizationStatus)
+        }
+    }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         finishLocating(locations.last.map { .success($0) } ?? .failure(SetupError.accuracy))
@@ -255,7 +292,12 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
+        if let id = regionPlaceID(region) { reportTravelArrival(placeID: id) }
         handleRegion(region, kind: .arrival)
+    }
+
+    func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
+        if state == .inside, let id = regionPlaceID(region) { reportTravelArrival(placeID: id) }
     }
 
     func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
@@ -278,11 +320,55 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
         } catch { locationError = error.localizedDescription }
     }
 
-    private func handleRegion(_ region: CLRegion, kind: XiaTodayVisitKind) {
+    func checkTravelAtConfiguredPlace(_ id: UUID) {
+        start()
+        guard let region = manager.monitoredRegions.first(where: { regionPlaceID($0) == id }) else { return }
+        manager.requestState(for: region)
+    }
+
+    func removeTravelNotifications(_ planID: UUID) {
+        let ids = [XiaTravelPlan.Phase.boarding, .destination].map {
+            Self.travelNoticePrefix + planID.uuidString + "." + $0.rawValue
+        }
+        notifications.removePendingNotificationRequests(withIdentifiers: ids)
+        notifications.removeDeliveredNotifications(withIdentifiers: ids)
+    }
+
+    private func reportTravelArrival(placeID: UUID) {
+        do {
+            let arrivals = try XiaTravelStore.shared.recordArrival(placeID: placeID, observedAt: .now)
+            guard !arrivals.isEmpty else { return }
+            Task {
+                do {
+                    let settings = await notifications.notificationSettings()
+                    guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
+                    for (id, phase) in arrivals {
+                        guard XiaTravelStore.shared.plans.contains(where: { $0.id == id && $0.ticket.sourceAllowed }) else { continue }
+                        let content = UNMutableNotificationContent()
+                        content.title = phase.notificationTitle
+                        content.body = phase.notificationBody(at: .now)
+                        content.sound = .default
+                        let identifier = Self.travelNoticePrefix + id.uuidString + "." + phase.rawValue
+                        try await notifications.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
+                        if !XiaTravelStore.shared.plans.contains(where: { $0.id == id && $0.ticket.sourceAllowed }) {
+                            removeTravelNotifications(id)
+                        }
+                    }
+                } catch { locationError = error.localizedDescription }
+            }
+        } catch { locationError = error.localizedDescription }
+    }
+
+    private func regionPlaceID(_ region: CLRegion) -> UUID? {
         guard manager.authorizationStatus == .authorizedAlways, manager.accuracyAuthorization == .fullAccuracy,
               region.identifier.hasPrefix(Self.regionPrefix),
               let id = UUID(uuidString: String(region.identifier.dropFirst(Self.regionPrefix.count))),
-              mode(for: id) == .arrivals else { return }
+              mode(for: id) == .arrivals else { return nil }
+        return id
+    }
+
+    private func handleRegion(_ region: CLRegion, kind: XiaTodayVisitKind) {
+        guard let id = regionPlaceID(region) else { return }
         do {
             try store.recordVisit(placeID: id, kind: kind)
             refreshReminders()

@@ -1,33 +1,59 @@
 import SwiftUI
 
 struct XiaHistoryPermissionsPage: View {
-    @State private var apps: [InstalledApps.App] = []
-    @State private var syncedAt: Date?
-    @State private var current = false
+    @Environment(\.openURL) private var openURL
+    @State private var inventory = InstalledApps.shared
+    @State private var notificationSources: Set<String> = []
+    @State private var typedBundleID = ""
     @State private var search = ""
 
     private var visible: [InstalledApps.App] {
-        apps.filter { app in
+        var apps = inventory.inventory?.apps ?? []
+        let listed = Set(apps.map { $0.id.lowercased() })
+        apps += notificationSources.subtracting(listed).map {
+            InstalledApps.App(id: $0, name: nil, bundleName: nil)
+        }
+        return apps.filter { app in
             XiaHistoryPolicy.valid(app.id) && (search.isEmpty || app.id.localizedCaseInsensitiveContains(search)
                 || (app.name ?? app.bundleName ?? "").localizedCaseInsensitiveContains(search))
         }.sorted { ($0.name ?? $0.id).localizedStandardCompare($1.name ?? $1.id) == .orderedAscending }
     }
 
+    private var manualSource: String { typedBundleID.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    private var listStatus: String {
+        switch inventory.availability {
+        case .checking: return "正在检查本地连接"
+        case .offline: return "本地连接未连通"
+        case .notPaired: return "此 iPhone 尚未配对"
+        case .pairingFailed: return "设备配对需要修复"
+        case .ready:
+            if inventory.isReading { return "正在读取安装名单" }
+            if inventory.lastProblem != nil { return "安装名单读取失败，请重试" }
+            guard let list = inventory.inventory else { return "尚未读取安装名单" }
+            if list.fresh { return "已读取 \(list.apps.count) 个 App" }
+            return "已显示上次读取的 App"
+        }
+    }
+
     var body: some View {
         List {
             Section {
-                if let syncedAt {
-                    LabeledContent("上次同步", value: syncedAt.formatted(date: .abbreviated, time: .shortened))
-                    if !current { Text("安装名单暂未更新").foregroundStyle(.secondary) }
-                } else {
-                    Text("等待读取手机安装名单").foregroundStyle(.secondary)
+                Text(verbatim: listStatus).foregroundStyle(.secondary)
+                if let list = inventory.inventory {
+                    LabeledContent("上次成功读取", value: list.readAt.formatted(date: .abbreviated, time: .shortened))
                 }
-                Button("刷新安装名单") { Task { await refresh() } }
+                if inventory.availability == .ready {
+                    Button("刷新安装名单") { Task { _ = await inventory.list(force: true) } }
+                        .disabled(inventory.isReading)
+                } else if let url = URL(string: "xiaminger://connection") {
+                    Button("打开本地连接") { openURL(url) }
+                }
             }
             Section {
                 ForEach(visible, id: \.id) { app in
                     NavigationLink {
-                        HistoryGate { XiaSourceSettings(app: app) }
+                        XiaSourceSettings(app: app)
                     } label: {
                         HStack(spacing: 12) {
                             AppIconView(app: app.id, size: 28)
@@ -36,26 +62,28 @@ struct XiaHistoryPermissionsPage: View {
                     }
                 }
             }
+            Section {
+                TextField("来源 App 的 Bundle ID", text: $typedBundleID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("允许此来源收通知") {
+                    XiaHistoryPolicy.set(.notification, app: manualSource, allowed: true)
+                    notificationSources = XiaHistoryPolicy.allowedApps(.notification)
+                    typedBundleID = ""
+                }
+                .disabled(!XiaHistoryPolicy.valid(manualSource))
+            } header: {
+                Text("手动授权通知来源")
+            } footer: {
+                Text("在 iOS 27 的快捷指令选「收到通知」，添加「保存通知到 xiavis」，并传入通知来源的 Bundle ID。安装名单不可用时，可在这里直接授权该标识。")
+            }
         }
         .navigationTitle("App 权限")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search)
-        .task { await refresh() }
-    }
-
-    private func refresh() async {
-        if let inventory = await InstalledApps.shared.list() {
-            apps = inventory.apps
-            syncedAt = inventory.readAt
-            current = inventory.fresh
-        } else {
-            let cache = InstalledApps.cacheFile
-            if let data = try? Data(contentsOf: cache),
-               let latest = try? JSONDecoder().decode([InstalledApps.App].self, from: data) {
-                apps = latest
-                syncedAt = (try? cache.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-                current = false
-            }
+        .onAppear { notificationSources = XiaHistoryPolicy.allowedApps(.notification) }
+        .task(id: inventory.availability) {
+            if inventory.availability == .ready { _ = await inventory.list() }
         }
     }
 }
@@ -64,11 +92,11 @@ private struct XiaSourceSettings: View {
     let app: InstalledApps.App
 
     @ObservedObject private var capture = HistoryCapture.shared
-    @ObservedObject private var lock = HistoryLock.shared
     @ObservedObject private var originalAccess = XiaOriginalAccess.shared
     @State private var notifications = false
     @State private var summaries = false
     @State private var originals = false
+    @State private var deleting = false
 
     var body: some View {
         List {
@@ -86,27 +114,29 @@ private struct XiaSourceSettings: View {
                 Text("通知由 iOS 27 快捷指令送入。来源请使用上方 Bundle Identifier。")
             }
             Section {
-                Toggle("允许 Nora 查摘要", isOn: $summaries)
-                Toggle("允许 Nora 取原文", isOn: $originals)
+                Toggle("允许外部智能体查摘要", isOn: $summaries)
+                Toggle("允许外部智能体取原文", isOn: $originals)
                 if let window = originalAccess.window, window.app == app.id.lowercased() {
                     LabeledContent("原文临时授权至", value: window.expiresAt.formatted(date: .omitted, time: .shortened))
                     Button("结束临时授权", role: .destructive) { originalAccess.revoke(app: app.id) }
                 } else if originals {
-                    Button("临时授权 Nora 查询原文 10 分钟") {
-                        Task { await originalAccess.authorize(app: app.id) }
+                    Button("临时授权外部智能体读取原文 10 分钟") {
+                        originalAccess.authorize(app: app.id)
                     }
-                    .disabled(lock.asking)
                 }
             } footer: {
-                Text("临时授权后可切到同一部 iPhone 上的 ChatGPT 查询此 App 的原文。锁屏、到期或关掉原文权限会撤销授权，原文仍经过分享审核。")
+                Text("此操作为已连接的外部智能体开放此 App 的原文。锁屏、到期或关掉原文权限会撤销授权。")
             }
             Section {
-                Button("删除此 App 的记录", role: .destructive) {
+                Button("删除此 App 的全部记录", role: .destructive) {
+                    guard HistoryLock.shared.canViewOnDevice, !deleting else { return }
+                    deleting = true
                     Task {
-                        guard await lock.confirm("删除此 App 的记录") else { return }
                         await capture.clearApp(app.id)
+                        deleting = false
                     }
                 }
+                .disabled(deleting || !HistoryLock.shared.canViewOnDevice)
             }
         }
         .navigationTitle(app.name ?? app.bundleName ?? app.id)

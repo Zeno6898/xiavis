@@ -9,7 +9,6 @@ struct SensesUseSection: View {
         Section {
             Toggle("Learn Habits", isOn: $use.learnHabits)
             Toggle("Suggestions on Home", isOn: $use.suggests)
-            Toggle("Poki Can Ask Screen History", isOn: $use.agentAsks)
             Picker("Insights Model", selection: $use.insightModel) {
                 // The local model's own name, as Settings › Models names it: Apple Intelligence or the
                 // downloaded model (BacktapeWriter runs on SensesLocalModel). "On This iPhone" only when
@@ -47,15 +46,8 @@ struct SensesMemorySection: View {
     var body: some View {
         if use.learning {
             Section {
-                if lock.unlocked {
+                if lock.canViewOnDevice {
                     SensesMemoryRows(saved: saved)
-                } else {
-                    // The rows show here once the system prompt has passed; nothing before it.
-                    Button { Task { await lock.open() } } label: {
-                        SettingsRow(title: "Unlock to View", symbol: "lock")
-                    }
-                    .disabled(lock.asking || lock.unavailable)
-                    .accessibilityIdentifier("memory.senses.unlock")
                 }
             } header: {
                 Group {

@@ -5,7 +5,17 @@ import SwiftUI
 @MainActor
 final class HistoryReconnect: ObservableObject {
     static let shared = HistoryReconnect()
-    static let shortcutName = "xiavis回环"
+    static var shortcutName: String { shared.configuredShortcutName }
+    private let configuredShortcutName: String = {
+        let defaults = UserDefaults.standard
+        let key = "xia.history.reconnect.shortcutName"
+        if let saved = defaults.string(forKey: key) { return saved }
+        // Existing personal automations keep calling the Shortcut that was already installed.
+        let hasExistingShortcut = defaults.object(forKey: "history.reconnect.at") != nil || defaults.bool(forKey: "loopback.cellularAsked")
+        let name = hasExistingShortcut ? "xiavis回环" : "xiavis 回环"
+        defaults.set(name, forKey: key)
+        return name
+    }()
     static let shortcut = URL(string: "shortcuts://")!
     static var run: URL {
         var url = URLComponents(string: "shortcuts://run-shortcut")!
@@ -20,8 +30,8 @@ final class HistoryReconnect: ObservableObject {
         didSet { UserDefaults.standard.set(asked, forKey: "loopback.cellularAsked") }
     }
 
-    var canRun: Bool { asked || isSetUp }
-    var isSetUp: Bool { lastAt != nil }
+    var canRun: Bool { asked || lastAt != nil }
+    var isSetUp: Bool { lastAt != nil && lastWorked }
 
     func take() -> URL {
         asked = true

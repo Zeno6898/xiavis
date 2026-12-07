@@ -1,5 +1,7 @@
 import Speech
 import SwiftUI
+import UserNotifications
+import UIKit
 
 @MainActor
 struct XiaTodayView: View {
@@ -7,13 +9,15 @@ struct XiaTodayView: View {
     let openVoice: () -> Void
     let openSenses: () -> Void
     let openMemory: () -> Void
+    let openPlaces: () -> Void
     let openSettings: () -> Void
 
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
     @State private var store = XiaTodayStore.shared
     @State private var lifecycle = XiaTodayLifecycle.shared
     @State private var adding = false
-    @State private var showingPlaces = false
+    @State private var editing: XiaTodayItem?
     @State private var showingCompleted = false
     @State private var error: String?
 
@@ -45,7 +49,14 @@ struct XiaTodayView: View {
                 }
                 if let problem = lifecycle.reminderError {
                     Button {
-                        Task { await lifecycle.requestReminderAuthorization() }
+                        Task {
+                            let status = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+                            if status == .denied, let url = URL(string: UIApplication.openSettingsURLString) {
+                                openURL(url)
+                            } else {
+                                await lifecycle.requestReminderAuthorization()
+                            }
+                        }
                     } label: {
                         Label(problem, systemImage: "bell.slash")
                             .font(.allo(.footnote))
@@ -62,7 +73,7 @@ struct XiaTodayView: View {
         .background(Tint.page.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { actions }
         .sheet(isPresented: $adding) { XiaTodayQuickAdd() }
-        .sheet(isPresented: $showingPlaces) { XiaTodayPlacesView() }
+        .sheet(item: $editing) { item in XiaTodayQuickAdd(editing: item) }
         .alert("待办", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(error ?? "") }
@@ -76,15 +87,20 @@ struct XiaTodayView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("今天").font(.allo(.largeTitle, .bold))
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("today.title")
                 Text(Date.now, format: .dateTime.month().day().weekday(.wide))
                     .font(.allo(.subheadline)).foregroundStyle(Tint.homeSecondary)
             }
             Spacer(minLength: 12)
             Menu {
                 Button("感知", systemImage: "waveform.path", action: openSenses)
+                    .accessibilityIdentifier("today.open.senses")
                 Button("记忆", systemImage: "sparkles", action: openMemory)
-                Button("地点", systemImage: "location") { showingPlaces = true }
+                    .accessibilityIdentifier("today.open.memory")
+                Button("地点", systemImage: "location", action: openPlaces)
+                    .accessibilityIdentifier("today.open.places")
                 Button("设置", systemImage: "gearshape", action: openSettings)
+                    .accessibilityIdentifier("today.open.settings")
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
@@ -93,6 +109,7 @@ struct XiaTodayView: View {
                     .background(Tint.fill, in: .circle)
             }
             .accessibilityLabel("更多")
+            .accessibilityIdentifier("today.more")
         }
     }
 
@@ -174,33 +191,40 @@ struct XiaTodayView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(item.isCompleted ? "重新打开 \(item.title)" : "完成 \(item.title)")
-            VStack(alignment: .leading, spacing: 4) {
-                Text(item.title)
-                    .font(.allo(.body, .medium))
-                    .strikethrough(item.isCompleted)
-                    .foregroundStyle(item.isCompleted ? .secondary : .primary)
-                if let due = item.dueAt {
-                    Label(due.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                        .font(.allo(.caption)).foregroundStyle(.secondary)
-                }
-                if let id = item.placeID, let place = store.places.first(where: { $0.id == id }) {
-                    Label(place.label, systemImage: "location").font(.allo(.caption)).foregroundStyle(.secondary)
-                }
-                if let evidence = item.evidence {
-                    switch evidence {
-                    case .history(_, _, let at):
-                        Label("屏幕历史 · \(at.formatted(date: .abbreviated, time: .shortened))", systemImage: "rectangle.on.rectangle")
-                            .foregroundStyle(.secondary)
-                    case .notification(_, _, let at):
-                        Label("通知 · \(at.formatted(date: .abbreviated, time: .shortened))", systemImage: "bell")
-                            .foregroundStyle(.secondary)
+            Button {
+                editing = item
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.title)
+                        .font(.allo(.body, .medium))
+                        .strikethrough(item.isCompleted)
+                        .foregroundStyle(item.isCompleted ? .secondary : .primary)
+                    if let due = item.dueAt {
+                        Label(due.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
+                            .font(.allo(.caption)).foregroundStyle(.secondary)
+                    }
+                    if let id = item.placeID, let place = store.places.first(where: { $0.id == id }) {
+                        Label(place.label, systemImage: "location").font(.allo(.caption)).foregroundStyle(.secondary)
+                    }
+                    if let evidence = item.evidence {
+                        switch evidence {
+                        case .history(_, _, let at):
+                            Label("屏幕历史 · \(at.formatted(date: .abbreviated, time: .shortened))", systemImage: "rectangle.on.rectangle")
+                                .foregroundStyle(.secondary)
+                        case .notification(_, _, let at):
+                            Label("通知 · \(at.formatted(date: .abbreviated, time: .shortened))", systemImage: "bell")
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
+                .font(.allo(.caption))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 10)
+                .padding(.trailing, 15)
+                .contentShape(Rectangle())
             }
-            .font(.allo(.caption))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 10)
-            .padding(.trailing, 15)
+            .buttonStyle(.plain)
+            .accessibilityHint("编辑待办")
             .contextMenu {
                 if !item.isCompleted, item.reminderEnabled, item.dueAt != nil || item.placeID != nil {
                     Button("以后别提醒", systemImage: "bell.slash") {
@@ -235,12 +259,20 @@ struct XiaTodayQuickAdd: View {
     @State private var startingSpeech = false
     @State private var dictationPrefix = ""
     private let evidence: XiaTodayEvidence?
+    private let editing: XiaTodayItem?
     private let store = XiaTodayStore.shared
     private let lifecycle = XiaTodayLifecycle.shared
 
     init(suggestedTitle: String = "", evidence: XiaTodayEvidence? = nil) {
         _title = State(initialValue: suggestedTitle)
         self.evidence = evidence
+        editing = nil
+    }
+
+    init(editing item: XiaTodayItem) {
+        _title = State(initialValue: item.title)
+        evidence = item.evidence
+        editing = item
     }
 
     var body: some View {
@@ -258,32 +290,55 @@ struct XiaTodayQuickAdd: View {
                         .disabled(startingSpeech)
                     }
                 }
-                Section {
-                    Toggle("定时提醒", isOn: $timed)
-                    if timed {
-                        DatePicker("提醒时间", selection: $date, in: .now..., displayedComponents: [.date, .hourAndMinute])
-                    } else if let proposed = XiaTodayInput.proposedDate(in: title) {
-                        Button {
-                            date = proposed
-                            timed = true
-                        } label: { Label(proposed.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar.badge.plus") }
+                if let item = editing {
+                    if item.dueAt != nil || item.placeID != nil {
+                        Section("提醒") {
+                            if let dueAt = item.dueAt {
+                                Text(dueAt, format: .dateTime.month().day().hour().minute())
+                            }
+                            if let id = item.placeID, let place = store.places.first(where: { $0.id == id }) {
+                                Label(place.label, systemImage: "location")
+                            }
+                            if !item.isCompleted, item.reminderEnabled {
+                                Button("停止提醒", systemImage: "bell.slash") {
+                                    do {
+                                        try store.stopReminding(id: item.id)
+                                        lifecycle.cancelReminder(id: item.id)
+                                    } catch { self.error = error.localizedDescription }
+                                }
+                                .disabled(store.items.first(where: { $0.id == item.id })?.reminderEnabled != true)
+                            }
+                        }
                     }
-                    Picker("到达提醒", selection: $placeID) {
-                        Text("无").tag(nil as UUID?)
-                        ForEach(store.places) { place in Text(place.label).tag(Optional(place.id)) }
-                    }
-                    if placeID == nil, let proposed = store.places.first(where: { title.contains($0.label) }) {
-                        Button("到达 \(proposed.label) 时提醒", systemImage: "location") { placeID = proposed.id }
+                } else {
+                    Section {
+                        Toggle("定时提醒", isOn: $timed)
+                        if timed {
+                            DatePicker("提醒时间", selection: $date, in: .now..., displayedComponents: [.date, .hourAndMinute])
+                        } else if let proposed = XiaTodayInput.proposedDate(in: title) {
+                            Button {
+                                date = proposed
+                                timed = true
+                            } label: { Label(proposed.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar.badge.plus") }
+                        }
+                        Picker("到达提醒", selection: $placeID) {
+                            Text("无").tag(nil as UUID?)
+                            ForEach(store.places) { place in Text(place.label).tag(Optional(place.id)) }
+                        }
+                        if placeID == nil, let proposed = store.places.first(where: { title.contains($0.label) }) {
+                            Button("到达 \(proposed.label) 时提醒", systemImage: "location") { placeID = proposed.id }
+                        }
                     }
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
             }
-            .navigationTitle("添加待办")
+            .navigationTitle(editing == nil ? "添加待办" : "编辑待办")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("添加", action: save).disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || startingSpeech)
+                    Button(editing == nil ? "添加" : "保存", action: save)
+                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || startingSpeech)
                 }
             }
         }
@@ -295,6 +350,13 @@ struct XiaTodayQuickAdd: View {
     }
 
     private func save() {
+        if let editing {
+            do {
+                try store.rename(id: editing.id, title: title)
+                dismiss()
+            } catch { self.error = error.localizedDescription }
+            return
+        }
         if timed, date <= .now {
             error = "请选择未来的提醒时间。"
             return

@@ -3,73 +3,126 @@ import UIKit
 
 @MainActor
 struct XiaTodayPlacesView: View {
+    var embedded = false
+
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var store = XiaTodayStore.shared
     @State private var lifecycle = XiaTodayLifecycle.shared
+    @State private var travel = XiaTravelStore.shared
     @State private var addingPlace = false
+    @State private var choosingTrip = false
     @State private var configuring = false
     @State private var name = ""
     @State private var error: String?
 
+    init(embedded: Bool = false) { self.embedded = embedded }
+
     var body: some View {
-        NavigationStack {
-            List {
-                Section("已确认地点") {
-                    ForEach(store.places) { place in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(place.label)
-                                if let mode = lifecycle.mode(for: place.id) {
-                                    Text(mode.label).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            menu(for: place)
-                        }
-                    }
-                    Button("命名地点", systemImage: "plus") { addingPlace = true }
-                    if let problem = lifecycle.locationError {
-                        Text(problem).foregroundStyle(.secondary)
-                    }
-                }
-                if !store.visits.isEmpty {
-                    Section("到访") {
-                        ForEach(store.visits.reversed()) { visit in
-                            if let place = store.places.first(where: { $0.id == visit.placeID }) {
-                                NavigationLink {
-                                    XiaTodayVisitDetail(visit: visit, place: place)
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Label("\(visit.kind.label) \(place.label)", systemImage: visit.kind == .arrival ? "location" : "arrow.up.right")
-                                        Text(visit.at, format: .dateTime.month().day().hour().minute())
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                }
-                                .contextMenu { correctionMenu(visit) }
-                            }
-                        }
-                    }
+        Group {
+            if embedded {
+                content
+            } else {
+                NavigationStack {
+                    content
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
                 }
             }
-            .navigationTitle("地点")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } } }
+        }
+        .task {
+            lifecycle.start()
+            travel.reloadIfNeeded()
+        }
+        .sheet(isPresented: $choosingTrip) {
+            XiaTravelTicketPicker(places: travelPlaces) { choosingTrip = false }
         }
         .alert("命名地点", isPresented: $addingPlace) {
-            TextField("例如办公室", text: $name)
+            TextField("例如上海虹桥站", text: $name)
             Button("取消", role: .cancel) { name = "" }
             Button("保存") {
                 update { try store.addPlace(label: name) }
                 name = ""
             }
         }
-        .alert("地点", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
-            Button("打开系统设置") {
-                if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+    }
+
+    private var travelPlaces: [XiaTodayPlace] {
+        store.places.filter { lifecycle.mode(for: $0.id) == .arrivals }
+    }
+
+    private var content: some View {
+        List {
+            Section("行程") {
+                ForEach(travel.plans.sorted { $0.departureAt < $1.departureAt }) { plan in
+                    NavigationLink {
+                        XiaTravelPlanDetail(id: plan.id)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("\(plan.ticket.kind.label) \(plan.ticket.service)", systemImage: "ticket")
+                            if plan.destinationSeenAt != nil {
+                                Text("已匹配目的地附近").font(.caption).foregroundStyle(.secondary)
+                            } else if plan.boardingSeenAt != nil {
+                                Text("已到出发地点附近，可以核对票面信息").font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Text(plan.departureAt, format: .dateTime.month().day().hour().minute())
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("移除行程", role: .destructive) {
+                            update {
+                                try travel.remove(plan.id)
+                                lifecycle.removeTravelNotifications(plan.id)
+                            }
+                        }
+                    }
+                }
+                Button("从近期票据添加行程", systemImage: "ticket") { choosingTrip = true }
+                if let problem = travel.loadError { Text(problem).foregroundStyle(.secondary) }
             }
-            Button("好", role: .cancel) {}
-        } message: { Text(error ?? "") }
+            Section("已确认地点") {
+                ForEach(store.places) { place in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(place.label)
+                            if let mode = lifecycle.mode(for: place.id) {
+                                Text(mode.label).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        menu(for: place)
+                    }
+                }
+                Button("命名地点", systemImage: "plus") { addingPlace = true }
+                if let problem = error ?? lifecycle.locationError {
+                    Text(problem).foregroundStyle(.secondary)
+                    Button("打开系统设置") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                    }
+                }
+            }
+            if !store.visits.isEmpty {
+                Section("到访") {
+                    ForEach(store.visits.reversed()) { visit in
+                        if let place = store.places.first(where: { $0.id == visit.placeID }) {
+                            NavigationLink {
+                                XiaTodayVisitDetail(visit: visit, place: place)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Label("\(visit.kind.label) \(place.label)", systemImage: visit.kind == .arrival ? "location" : "arrow.up.right")
+                                    Text(visit.at, format: .dateTime.month().day().hour().minute())
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            .contextMenu { correctionMenu(visit) }
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("地点")
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private func menu(for place: XiaTodayPlace) -> some View {
@@ -78,7 +131,7 @@ struct XiaTodayPlacesView: View {
             Button("确认已离开", systemImage: "arrow.up.right") { visit(place, kind: .departure) }
             Divider()
             Button("在当前位置设为到访地点", systemImage: "location.circle") { configure(place.id, mode: .visits) }
-            Button("在当前位置启用到达提醒", systemImage: "bell.circle") { configure(place.id, mode: .arrivals) }
+            Button("在这里开启行程到达检测", systemImage: "bell.circle") { configure(place.id, mode: .arrivals) }
             if lifecycle.mode(for: place.id) != nil {
                 Button("停止自动记录", systemImage: "location.slash", role: .destructive) {
                     update { try lifecycle.stopMonitoring(place.id) }
@@ -106,6 +159,7 @@ struct XiaTodayPlacesView: View {
 
     private func configure(_ placeID: UUID, mode: XiaTodayPlaceMode) {
         configuring = true
+        error = nil
         Task {
             defer { configuring = false }
             do { try await lifecycle.configureHere(placeID, mode: mode) }
@@ -131,7 +185,7 @@ private struct XiaTodayVisitDetail: View {
     let visit: XiaTodayVisit
     let place: XiaTodayPlace
 
-    @ObservedObject private var lock = HistoryLock.shared
+    @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var capture = HistoryCapture.shared
     @State private var entries: [HistoryEntry] = []
     @State private var source: HistoryEntry?
@@ -145,35 +199,37 @@ private struct XiaTodayVisitDetail: View {
             }
             if departure != nil {
                 Section("这段停留的记录") {
-                    if !lock.unlocked {
-                        Label("请先在感知中解锁屏幕历史。", systemImage: "lock").foregroundStyle(.secondary)
-                    } else {
-                        let allowed = entries.filter { entry in
-                            entry.source == "notification"
-                                ? XiaHistoryPolicy.allows(.notification, app: entry.app) : capture.keeps(entry.app)
-                        }
-                        ForEach(allowed) { entry in
-                            Button { source = entry } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(entry.title.isEmpty ? HistoryNames.app(entry.app) : entry.title)
-                                    Text(entry.at, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
-                                }
+                    let allowed = entries.filter { entry in
+                        entry.source == "notification"
+                            ? XiaHistoryPolicy.allows(.notification, app: entry.app) : capture.keeps(entry.app)
+                    }
+                    ForEach(allowed) { entry in
+                        Button { source = entry } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(entry.title.isEmpty ? HistoryNames.app(entry.app) : entry.title)
+                                Text(entry.at, format: .dateTime.hour().minute()).font(.caption).foregroundStyle(.secondary)
                             }
                         }
-                        if allowed.isEmpty { Text("这段停留没有可关联的记录。").foregroundStyle(.secondary) }
                     }
+                    if allowed.isEmpty { Text("这段停留没有可关联的记录。").foregroundStyle(.secondary) }
                 }
             }
         }
         .navigationTitle(place.label)
-        .task(id: lock.unlocked) {
+        .task(id: scenePhase) {
+            guard scenePhase == .active, UIApplication.shared.isProtectedDataAvailable else {
+                if scenePhase == .background {
+                    source = nil
+                    entries = []
+                }
+                return
+            }
             entries = []
-            guard lock.unlocked, let departure else { return }
+            guard let departure else { return }
             let captured = await HistoryStore.shared.entries(from: visit.at, to: departure)
-            guard !Task.isCancelled, lock.unlocked else { return }
+            guard !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable else { return }
             entries = Array(captured.suffix(40).reversed())
         }
-        .onChange(of: lock.unlocked) { _, unlocked in if !unlocked { source = nil } }
         .sheet(item: $source) { entry in
             let evidence: XiaTodayEvidence = entry.source == "notification"
                 ? .notification(entryID: entry.id, appBundleID: entry.app, at: entry.at)

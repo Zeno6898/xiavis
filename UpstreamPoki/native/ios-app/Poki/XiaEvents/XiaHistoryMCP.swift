@@ -133,9 +133,7 @@ enum XiaHistoryMCP {
     }
 
     private static func originalApps() -> Set<String> {
-        if HistoryCapture.agentQueryRevision != nil, UIApplication.shared.applicationState != .background {
-            return XiaHistoryPolicy.allowedApps(.original)
-        }
+        // Opening history on the phone is not an authorization to return original text over MCP.
         return XiaOriginalAccess.shared.activeApp.map { [$0] } ?? []
     }
 

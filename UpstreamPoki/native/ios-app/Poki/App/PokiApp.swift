@@ -137,6 +137,9 @@ struct RootView: View {
 
     /// What is pushed over the chat in a narrow window.
     @State private var home = NavigationPath()
+    @State private var todayPath = NavigationPath()
+    @State private var linkedFeature: FeatureRoute?
+    @State private var linkedPath = NavigationPath()
     /// The right-hand column when both columns fit.
     @State private var wide: HomeRoute = .today
     @State private var threadsOpen = false
@@ -157,11 +160,18 @@ struct RootView: View {
 
     enum HomeRoute: Hashable { case today, chat, session(String), voice, setup }
 
+    private enum FeatureRoute: Hashable, Identifiable {
+        case senses, memory, places, connection, sessionPreview(String)
+        var id: Self { self }
+    }
+
     private func show(_ route: HomeRoute) {
         // Ordinary navigation must not replay a previously selected search result.
         searchNavigation = ConversationSearchNavigation()
         if threadsOpen { withAnimation(ThreadsDrawerMotion.settle) { threadsOpen = false } }
         wide = route
+        todayPath = NavigationPath()
+        linkedFeature = nil
         home = route == .chat || route == .today ? NavigationPath() : NavigationPath([route])
     }
 
@@ -176,13 +186,27 @@ struct RootView: View {
         detailsOpen = true
     }
 
-    private func openSenses() {
-        Task { @MainActor in
-            let lock = HistoryLock.shared
-            if HistoryCapture.shared.enabled, !lock.unlocked, !lock.unavailable, !lock.needsRiskAcknowledgement {
-                guard await lock.open() else { return }
+    private func openFeature(_ feature: FeatureRoute, memoryPage: MemoryPage? = nil) {
+        if detailsOpen {
+            // Keep legacy links used within an already open settings stack.
+            if feature == .memory {
+                detailsPath.append(SettingsRoute.memory)
+                if let memoryPage { detailsPath.append(SettingsRoute.memoryPage(memoryPage)) }
+            } else if feature == .senses {
+                detailsPath.append(DetailsRoute.screenHistory)
+            } else if feature == .connection {
+                detailsPath.append(DetailsRoute.connection)
             }
-            openDetails([DetailsRoute.screenHistory])
+        } else if linkedFeature != nil {
+            linkedPath.append(feature)
+            if let memoryPage { linkedPath.append(SettingsRoute.memoryPage(memoryPage)) }
+        } else if wide == .today {
+            todayPath.append(feature)
+            if let memoryPage { todayPath.append(SettingsRoute.memoryPage(memoryPage)) }
+        } else {
+            linkedPath = NavigationPath()
+            if let memoryPage { linkedPath.append(SettingsRoute.memoryPage(memoryPage)) }
+            linkedFeature = feature
         }
     }
 
@@ -190,10 +214,54 @@ struct RootView: View {
         XiaTodayView(
             openChat: { show(.chat) },
             openVoice: openLiveVoice,
-            openSenses: openSenses,
-            openMemory: { openDetails([SettingsRoute.memory]) },
+            openSenses: { openFeature(.senses) },
+            openMemory: { openFeature(.memory) },
+            openPlaces: { openFeature(.places) },
             openSettings: { openDetails() }
         )
+    }
+
+    private func featureStack<Content: View>(
+        path: Binding<NavigationPath>, @ViewBuilder root: () -> Content
+    ) -> some View {
+        NavigationStack(path: path) {
+            root()
+                .navigationDestination(for: FeatureRoute.self) { feature in
+                    featurePage(feature, path: path)
+                }
+                .navigationDestination(for: SettingsRoute.self) { route in
+                    SettingsDestination(route: route, push: { path.wrappedValue.append($0) },
+                                        pop: { if !path.wrappedValue.isEmpty { path.wrappedValue.removeLast() } })
+                        .settingsPage()
+                }
+                .navigationDestination(for: SetupStep.self) { step in
+                    SetupStepPage(step: step).settingsPage()
+                }
+        }
+    }
+
+    @ViewBuilder private func featurePage(_ feature: FeatureRoute, path: Binding<NavigationPath>) -> some View {
+        switch feature {
+        case .senses:
+            HistoryPage(asSenses: true).settingsPage()
+        case .memory:
+            MemoryView(back: {
+                if path.wrappedValue.isEmpty { linkedFeature = nil }
+                else { path.wrappedValue.removeLast() }
+            }).settingsPage()
+        case .places:
+            XiaTodayPlacesView(embedded: true)
+        case .connection:
+            SetupSettingsPage(path: path).settingsPage()
+        case .sessionPreview(let id):
+            SessionView(id: id,
+                        back: { if !path.wrappedValue.isEmpty { path.wrappedValue.removeLast() } },
+                        searchJump: searchJump?.sessionID == id ? searchJump : nil,
+                        onSearchJumpApplied: consumeSearchJump,
+                        sessionStore: sessionStore,
+                        readOnly: true,
+                        revealedSearchEntryID: searchNavigation.revealedEntry(in: id))
+        }
     }
 
     private var sessions: some View {
@@ -273,7 +341,7 @@ struct RootView: View {
 
     @ViewBuilder private var mainNavigation: some View {
         if wide == .today {
-            NavigationStack { todayPage }
+            featureStack(path: $todayPath) { todayPage }
         } else if let sidebarWidth {
             // Two plain stacks side by side, not a NavigationSplitView: its sidebar is a floating panel
             // on iOS 26, set in from the top edge. The left stack is the iPhone's drawer as it is.
@@ -315,6 +383,18 @@ struct RootView: View {
             }
             .sheet(isPresented: Binding(get: { detailsOpen && showsSidebar }, set: { detailsOpen = $0 })) {
                 profilePage.presentationSizing(.page).presentationDragIndicator(.visible)
+            }
+            .sheet(item: $linkedFeature) { feature in
+                featureStack(path: $linkedPath) {
+                    featurePage(feature, path: $linkedPath)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("关闭", systemImage: "xmark") { linkedFeature = nil }
+                                    .accessibilityIdentifier("details.done")
+                            }
+                        }
+                }
+                .environment(\.openURL, internalLinks)
             }
             .sheet(isPresented: $signingInForVoice, onDismiss: {
                 if resumeVoiceAfterSignIn {
@@ -463,13 +543,14 @@ struct RootView: View {
             detailsOpen = false
             show(.today)
         case "senses":
-            openSenses()
+            openFeature(.senses)
         case "memory":
             let change = items?.first { $0.name == "change" }?.value
-            let destinations: [SettingsRoute] = url.path() == "/recent"
-                ? [.memory, .memoryPage(.recent(highlight: change))]
-                : [.memory]
-            openDetails(destinations)
+            openFeature(.memory, memoryPage: url.path() == "/recent" ? .recent(highlight: change) : nil)
+        case "places":
+            openFeature(.places)
+        case "connection":
+            openFeature(.connection)
         case "session":
             guard let id = url.pathComponents.dropFirst().first,
                   sessionStore.session(id) != nil else { return false }
@@ -488,6 +569,8 @@ struct RootView: View {
             openDetails()
         case "reconnect":
             Task { _ = await HistoryCollector.shared.reconnect(model, by: "a link") }
+        case "loopback-recovery":
+            model.loopbackRecovery.returnedFromShortcut()
         default:
             return false
         }
@@ -521,11 +604,14 @@ struct RootView: View {
 
     /// A run from the Activity Log: Poki's own chat or an outside agent's session.
     private func openRun(_ id: String, entryID: UUID? = nil) {
-        // Replacing the right-hand ChatView on iPad would destroy its unsent draft
-        // and attachments. Open history within Settings while a live task is running.
-        // Both search and Memory source links use this route. A preview must be on a
-        // presented stack; never close Settings before pushing a destination into it.
         guard let session = sessionStore.session(id) else { return }
+        if !detailsOpen && (linkedFeature != nil || (wide == .today && !todayPath.isEmpty)) {
+            searchNavigation.open(entryID.map { ConversationSearchJump(sessionID: id, entryID: $0) }, preview: true)
+            if linkedFeature != nil { linkedPath.append(FeatureRoute.sessionPreview(id)) }
+            else { todayPath.append(FeatureRoute.sessionPreview(id)) }
+            return
+        }
+        // A preview in Settings leaves drafts, attachments, and the active conversation in place.
         if Self.usesSessionPreview(id: id, activeID: chat.sessionID, running: chat.running, wide: showsSidebar) {
             if !detailsOpen { detailsPath = NavigationPath() }
             detailsOpen = true
@@ -605,9 +691,9 @@ struct RootView: View {
         case "model":
             openDetails([DetailsRoute.model])
         case "memory":
-            openDetails([SettingsRoute.memory])
+            openFeature(.memory)
         case "memoryRecent":
-            openDetails([SettingsRoute.memory, SettingsRoute.memoryPage(.recent())])
+            openFeature(.memory, memoryPage: .recent())
         case "composer":
             openDetails([DetailsRoute.composer])
         case "interfaceSize":
@@ -621,7 +707,7 @@ struct RootView: View {
         case "conversations":
             openDetails([DetailsRoute.conversations])
         case "screenHistory":
-            openDetails([DetailsRoute.screenHistory])
+            openFeature(.senses)
         case "updates":
             openDetails([DetailsRoute.updates])
         case "about":

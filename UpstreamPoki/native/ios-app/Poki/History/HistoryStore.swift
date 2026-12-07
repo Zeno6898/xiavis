@@ -360,6 +360,33 @@ final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    /// Recent ticket evidence from fields the phone owner chose to collect.
+    func travelTicketEntries(since start: Date, notificationApps: Set<String>, screenApps: Set<String>) async -> [HistoryEntry] {
+        let sources = [("notification", notificationApps), ("screen", screenApps)].filter { !$0.1.isEmpty }
+        guard !sources.isEmpty else { return [] }
+        return await fetch {
+            let clauses = sources.map { _, apps in
+                let markers = Array(repeating: "?", count: apps.count).joined(separator: ",")
+                return "(source = ? AND lower(app) IN (\(markers)))"
+            }.joined(separator: " OR ")
+            let values: [Bound] = [.real(start.timeIntervalSince1970)] + sources.flatMap { source, apps in
+                [.text(source)] + apps.sorted().map(Bound.text)
+            }
+            let sql = """
+                SELECT id, at, app, title, substr(text, 1, 8192), source, notification_meta FROM entries
+                WHERE at >= ? AND (\(clauses)) AND (
+                    instr(title || ' ' || text, '出票') > 0 OR instr(title || ' ' || text, '订票') > 0
+                    OR instr(title || ' ' || text, '购票') > 0 OR instr(title || ' ' || text, '预订') > 0
+                    OR instr(title || ' ' || text, '机票') > 0 OR instr(title || ' ' || text, '订座') > 0
+                    OR instr(lower(title || ' ' || text), 'booking') > 0
+                    OR instr(lower(title || ' ' || text), 'ticket') > 0
+                    OR instr(title || ' ' || text, 'vé') > 0
+                ) ORDER BY at DESC, id DESC LIMIT 200
+                """
+            return self.rows(sql, values, Self.entry)
+        }
+    }
+
     /// Whole entries of one span, oldest first, for an opened block.
     func entries(from start: Date, to end: Date) async -> [HistoryEntry] {
         await fetch {

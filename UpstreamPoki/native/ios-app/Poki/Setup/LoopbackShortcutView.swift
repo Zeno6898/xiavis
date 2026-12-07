@@ -28,12 +28,12 @@ struct CellularShortcutSection: View {
             LoopbackShortcutLastRun()
         } header: {
             Group {
-                SettingsHeader("xiavis回环")
+                SettingsHeader("断线恢复（可选）")
             }
             .settingsHeader()
         } footer: {
             Group {
-                Text("用快捷指令重新连接xiavis的本机读屏服务。")
+                Text("本地连接已经可用时，可以直接读屏。也可用快捷指令在断线时重试。")
             }
             .settingsFooter()
         }
@@ -69,11 +69,11 @@ struct LoopbackShortcutSteps: View {
 
     var body: some View {
         Section {
-            GuideLine(number: 1, text: "打开快捷指令，新建「xiavis回环」。")
+            GuideLine(number: 1, text: "打开快捷指令，新建「\(LoopbackShortcut.shortcutName)」。")
             if let appName {
                 GuideLine(number: 2, text: "如果快捷指令需要先启动代理 VPN，选择 \(appName)。")
             }
-            GuideLine(number: 3, text: "添加xiavis的「重新连接xiavis」动作，保存后运行一次。")
+            GuideLine(number: 3, text: "添加「重新连接 xiavis」动作，保存并试运行。")
             Button("打开快捷指令", systemImage: "square.2.layers.3d") { openURL(reconnect.take()) }
                 .accessibilityIdentifier("cellularShortcut.get")
         } header: {
@@ -96,9 +96,9 @@ struct LoopbackShortcutSteps: View {
             .settingsHeader()
         } footer: {
             Group {
-                if reconnect.isSetUp && reconnect.lastWorked {
+                if reconnect.isSetUp {
                     Text("这次连接成功。")
-                } else if reconnect.isSetUp {
+                } else if reconnect.lastAt != nil {
                     Text("It ran but the loopback did not come on. Check step 2 of the loopback, then run it again.")
                 } else {
                     Text("Run it once, then check Last Run.")
@@ -127,7 +127,7 @@ struct LoopbackShortcutSteps: View {
 struct LoopbackShortcutPage: View {
     var body: some View {
         Form { LoopbackShortcutSteps() }
-            .navigationTitle("xiavis回环")
+            .navigationTitle("断线恢复")
             .navigationBarTitleDisplayMode(.inline)
     }
 }
@@ -154,7 +154,7 @@ struct HistoryShortcutGuide: View {
                 GuideLine(number: 2, text: "Tap the plus button, then tap Wi-Fi.")
                 GuideLine(number: 3, text: "Pick Any Network, and pick the choice for when this iPhone leaves Wi-Fi.")
                 GuideLine(number: 4, text: "Pick Run Immediately, then tap Next.")
-                GuideLine(number: 5, text: "选择「xiavis回环」，然后点完成。")
+                GuideLine(number: 5, text: "选择「\(LoopbackShortcut.shortcutName)」，然后点完成。")
                 Button("Open Shortcuts", systemImage: "arrow.up.forward.app") {
                     if let url = URL(string: "shortcuts://") { openURL(url) }
                 }

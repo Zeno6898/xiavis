@@ -658,7 +658,7 @@ public final class PokiCore: @unchecked Sendable {
             return (result([
                 "protocolVersion": .string(version),
                 "capabilities": ["tools": ["listChanged": false]],
-                "serverInfo": ["name": .string(xiaTodo == nil ? "poki" : "xia-todo"), "version": "1.0"],
+                "serverInfo": ["name": .string(xiaTodo == nil ? "poki" : "xiavis"), "version": "1.0"],
                 "instructions": .string(xiaTodo.map(xiaTodoInstructions(for:)) ?? Self.toolInstructions(includeScreenHistory: isScreenHistoryEnabled)),
             ]), newSession)
         case "notifications/initialized", "notifications/cancelled": return (nil, nil)

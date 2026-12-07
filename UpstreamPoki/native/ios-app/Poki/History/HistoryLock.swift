@@ -119,6 +119,8 @@ final class HistoryLock: ObservableObject {
     }
 
     var unlocked: Bool { state == .unlocked }
+    /// On-device presentation follows iOS data protection and never opens the agent grant.
+    var canViewOnDevice: Bool { !protectedDataUnavailable && UIApplication.shared.isProtectedDataAvailable }
     var unavailable: Bool { state == .unavailable }
 
     /// Face ID or Touch ID is set up on this iPhone and allowed for Poki.
@@ -295,36 +297,21 @@ extension HistoryLock.Boundary {
 
 // MARK: Views
 
-/// A page behind the lock, for a link that the system prompt already opened. The page draws nothing
-/// of its own content until history is open: after Poki comes back from the background it asks the
-/// system prompt again over a plain ground, and goes back if the owner cancels.
+/// A local page can show once the device is active and iOS protected data is available.
 struct HistoryGate<Content: View>: View {
     @ObservedObject var lock = HistoryLock.shared
     @ObservedObject var capture = HistoryCapture.shared
-    /// Open without an unlock while Screen History is off: nothing read off the screen is behind it.
     var whenOff = false
     @ViewBuilder var content: () -> Content
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var phase
-
-    private var open: Bool { lock.unlocked || (whenOff && !capture.enabled) }
 
     var body: some View {
         Group {
-            if open {
+            if whenOff && !capture.enabled || phase == .active && lock.canViewOnDevice {
                 content()
-            } else if lock.unavailable {
-                HistoryNoPasscodePage()
-            } else if lock.needsRiskAcknowledgement {
-                HistoryNoBiometricsPage()
             } else {
-                // The ground only, while the system prompt is up.
                 Color.clear.settingsPage()
             }
-        }
-        .task(id: phase) {
-            guard phase == .active, !open, !lock.unavailable, !lock.needsRiskAcknowledgement else { return }
-            if await lock.open() == false, !lock.unlocked { dismiss() }
         }
     }
 }
@@ -399,27 +386,14 @@ enum HistoryRiskText {
     }
 }
 
-/// A row that opens a page behind the lock: it looks like a navigation row, asks the system prompt
-/// first, and only then opens its page (the owner, Nov 21 2026: nothing may show before the prompt is
-/// done). Already open, or with Screen History off and `whenOff`, it opens at once.
+/// Opens a local page; the destination applies iOS protected-data visibility.
 struct UnlockLink<Label: View>: View {
-    @ObservedObject private var lock = HistoryLock.shared
-    @ObservedObject private var capture = HistoryCapture.shared
     var whenOff = false
     var go: () -> Void
     @ViewBuilder var label: () -> Label
 
     var body: some View {
-        Button {
-            Task {
-                // No passcode at all, or the warning to read first: the page itself says so.
-                if (whenOff && !capture.enabled) || lock.unavailable || lock.needsRiskAcknowledgement {
-                    go()
-                } else if await lock.open() {
-                    go()
-                }
-            }
-        } label: {
+        Button(action: go) {
             HStack(spacing: 8) {
                 label()
                 Chevron()
@@ -427,7 +401,6 @@ struct UnlockLink<Label: View>: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .disabled(lock.asking)
     }
 }
 

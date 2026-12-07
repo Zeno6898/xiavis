@@ -314,9 +314,16 @@ final class AppModel {
 
     /// The paired developer connection supplies the installed-app list.
     func startSigner() {
+        InstalledApps.shared.connectionAvailability = { [weak self] in
+            guard let self else { return .offline }
+            guard self.loopback.isWorking else { return self.loopback.state == .checking ? .checking : .offline }
+            guard self.pairingPath != nil else { return .notPaired }
+            return self.pairingTrouble == nil ? .ready : .pairingFailed
+        }
         InstalledApps.shared.phone = { [weak self] in
-            guard let self, let path = self.pairingPath, self.loopback.isWorking else { return nil }
-            return ["device_address": "10.7.0.1", "pairing_file": path, "host_name": "待办"]
+            guard let self, let path = self.pairingPath, self.loopback.isWorking,
+                  self.pairingTrouble == nil else { return nil }
+            return ["device_address": "10.7.0.1", "pairing_file": path, "host_name": "xiavis"]
         }
     }
 
@@ -782,6 +789,7 @@ final class AppModel {
     /// setup step the person just did in Settings.
     func becameActive() {
         inFront = true
+        startSigner()
         refreshXiaRelay()
         Task {
             try? await XiaNotificationInbox.shared.prepare()
@@ -1014,7 +1022,7 @@ final class AppModel {
                 self.pairingTrouble = nil
                 self.servicesSilent = false
                 self.pairingVerifiedAt = Date()
-                // The phone answers over the loopback: the installed apps' names and icons can be read.
+                // A newly verified pairing can refresh an older inventory.
                 InstalledApps.shared.refreshSoon()
                 return true
             } catch {
@@ -1671,6 +1679,7 @@ final class AppModel {
             HistoryCapture.shared.recoverLoopbackIfNeeded(self)
         }
         if wasWorking, !loopback.isWorking {
+            InstalledApps.shared.connectionLost()
             retriedLocalDDIOnLoopback = false
             log.add("loopback", "dropped: 10.7.0.1 stopped answering (\(loopback.state)); the runner cannot survive this")
         } else if !wasWorking, loopback.isWorking {

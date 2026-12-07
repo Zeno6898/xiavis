@@ -264,7 +264,7 @@ struct WelcomeHello: View {
             .fixedSize(horizontal: false, vertical: true)
             VStack(spacing: 6) {
                 Button(action: setUp) {
-                    Text(kind == .firstRun ? LocalizedStringKey("Set Up Poki") : LocalizedStringKey("Check Setup"))
+                    Text(kind == .firstRun ? LocalizedStringKey("设置 xiavis") : LocalizedStringKey("Check Setup"))
                         .font(.allo(.headline))
                         .padding(.horizontal, 26)
                         .frame(minHeight: 34)
@@ -286,14 +286,14 @@ struct WelcomeHello: View {
 
     private var headline: String {
         switch kind {
-        case .firstRun: AppLocalization.text(LocalizedStringResource("Hello, I’m Poki"))
+        case .firstRun: AppLocalization.text(LocalizedStringResource("你好，我是 xiavis"))
         case .update(let version): AppLocalization.text(LocalizedStringResource("Poki \(version) Is Here"))
         }
     }
 
     private var line: String {
         switch kind {
-        case .firstRun: AppLocalization.text(LocalizedStringResource("Tell me what you need, by text or by voice, and I do it on your iPhone while you watch."))
+        case .firstRun: AppLocalization.text(LocalizedStringResource("在这里记下待办、查看记录和整理行程。连接和权限可以在设置里按需开启。"))
         case .update: AppLocalization.text(LocalizedStringResource("See what is set up and turn on what is new, all on one page."))
         }
     }

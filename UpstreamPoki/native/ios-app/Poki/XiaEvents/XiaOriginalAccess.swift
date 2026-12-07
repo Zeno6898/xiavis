@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-/// A one-app, in-memory authorization for switching from XiaMingEr to a paired reader.
+/// A one-app, in-memory authorization for switching from xiavis to an authorized reader.
 @MainActor
 final class XiaOriginalAccess: ObservableObject {
     static let shared = XiaOriginalAccess()
@@ -14,7 +14,6 @@ final class XiaOriginalAccess: ObservableObject {
 
     @Published private(set) var window: Window?
     private let clock = ContinuousClock()
-    private var pending: (app: String, id: UUID)?
     private var expiration: Task<Void, Never>?
 
     var activeApp: String? {
@@ -23,18 +22,11 @@ final class XiaOriginalAccess: ObservableObject {
         return window.app
     }
 
-    func authorize(app: String) async {
+    func authorize(app: String) {
         let app = app.lowercased()
-        guard pending == nil, UIApplication.shared.applicationState == .active,
+        guard UIApplication.shared.applicationState == .active,
               UIApplication.shared.isProtectedDataAvailable, !HistoryCapture.shared.screenOff,
               XiaHistoryPolicy.allows(.original, app: app) else { return }
-        let request = UUID()
-        pending = (app, request)
-        let confirmed = await HistoryLock.shared.confirm("允许 Nora 在 10 分钟内读取此 App 已授权的原文")
-        guard pending?.id == request else { return }
-        pending = nil
-        guard confirmed, UIApplication.shared.applicationState != .background, UIApplication.shared.isProtectedDataAvailable,
-              !HistoryCapture.shared.screenOff, XiaHistoryPolicy.allows(.original, app: app) else { return }
 
         expiration?.cancel()
         let deadline = clock.now.advanced(by: .seconds(600))
@@ -49,7 +41,6 @@ final class XiaOriginalAccess: ObservableObject {
 
     func revoke(app: String? = nil) {
         let app = app?.lowercased()
-        if app == nil || pending?.app == app { pending = nil }
         if let window, app == nil || window.app == app {
             expiration?.cancel()
             expiration = nil

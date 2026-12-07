@@ -27,7 +27,7 @@ struct XiaTodayVisit: Identifiable, Codable, Equatable, Sendable {
 
 struct XiaTodayItem: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
-    let title: String
+    var title: String
     let createdAt: Date
     let dueAt: Date?
     let placeID: UUID?
@@ -77,6 +77,7 @@ final class XiaTodayStore {
         var places: [XiaTodayPlace] = []
         var visits: [XiaTodayVisit] = []
         var requests: [String: UUID] = [:]
+        var originalRequestTitles: [String: String]?
     }
 
     struct PendingReminder: Equatable, Sendable {
@@ -118,7 +119,8 @@ final class XiaTodayStore {
         if let key {
             guard (1...200).contains(key.count) else { throw XiaTodayError.invalidRequest }
             if let id = next.requests[key], let item = next.items.first(where: { $0.id == id }) {
-                guard item.title == title, item.dueAt == dueAt, item.placeID == placeID, item.evidence == evidence else {
+                let originalTitle = next.originalRequestTitles?[id.uuidString] ?? item.title
+                guard originalTitle == title, item.dueAt == dueAt, item.placeID == placeID, item.evidence == evidence else {
                     throw XiaTodayError.conflictingRequest
                 }
                 return item
@@ -131,6 +133,21 @@ final class XiaTodayStore {
         if let key { next.requests[key] = item.id }
         try save(next)
         return item
+    }
+
+    func rename(id: UUID, title: String) throws {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...280).contains(title.count) else { throw XiaTodayError.emptyTitle }
+        var next = try load()
+        guard let index = next.items.firstIndex(where: { $0.id == id }) else { throw XiaTodayError.missingItem }
+        guard next.items[index].title != title else { return }
+        if next.requests.values.contains(id) {
+            var originals = next.originalRequestTitles ?? [:]
+            if originals[id.uuidString] == nil { originals[id.uuidString] = next.items[index].title }
+            next.originalRequestTitles = originals
+        }
+        next.items[index].title = title
+        try save(next)
     }
 
     func complete(id: UUID) throws {

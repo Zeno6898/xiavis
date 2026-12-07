@@ -66,61 +66,84 @@ enum HistoryNames {
 // MARK: The page
 
 struct HistoryPage: View {
-    /// Senses itself (Settings and Security open it): the history first, its settings behind the
-    /// toolbar's button and the ask bar under it (the owner, Nov 21 2026: Senses opened on its
-    /// settings, with the ask bar on a settings page).
     var asSenses = true
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @ObservedObject private var capture = HistoryCapture.shared
     @ObservedObject private var lock = HistoryLock.shared
     @State private var layout = BacktapeLayout()
     @State private var loaded = false
-    @State private var asking = ""
+
+    private var readStatus: String {
+        if !capture.enabled { return "读屏已关闭" }
+        if !model.loopback.isWorking { return "读屏等待本地连接" }
+        if model.pairingPath == nil || model.pairingTrouble != nil { return "读屏等待有效配对" }
+        if let held = capture.held { return AppLocalization.text(LocalizedStringResource(String.LocalizationValue(HistoryNames.status(held)))) }
+        if capture.status == .reading { return "正在读取页面" }
+        return "读屏已启用"
+    }
 
     var body: some View {
         HistoryGate {
-            if layout.isEmpty {
-                List {
-                    if loaded {
-                        Section {
-                            Text("还没有记录。开启读页面或通知权限后，xiavis会在这里显示实际采集到的内容。")
+            Group {
+                if layout.isEmpty {
+                    List {
+                        if loaded {
+                            Text("还没有记录。已授权的页面和通知会显示在这里。")
                                 .foregroundStyle(.secondary)
                         }
                     }
+                } else {
+                    BacktapeLibrary(layout: layout)
                 }
-            } else {
-                BacktapeLibrary(layout: layout)
+            }
+            .safeAreaInset(edge: .top) {
+                if asSenses {
+                    VStack(alignment: .leading, spacing: 7) {
+                        Text(verbatim: readStatus)
+                        if capture.enabled, (!model.loopback.isWorking || model.pairingPath == nil || model.pairingTrouble != nil),
+                           let url = URL(string: "xiaminger://connection") {
+                            Button("打开本地连接") { openURL(url) }
+                        }
+                        Text("收通知依照各 App 的快捷指令授权。")
+                            .foregroundStyle(.secondary)
+                    }
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(.regularMaterial)
+                }
             }
         }
-        // History: the timeline. As Senses, its settings are one button away; from the settings
-        // page's own History row it has none (one way in to each control).
-        // The history is the Senses page (the owner, Nov 21 2026): one title, wherever it opens from.
-        .navigationTitle(AppLocalization.text("Senses"))
+        .navigationTitle("感知")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if asSenses {
-                ToolbarItem(placement: .primaryAction) {
-                    // The same page as Settings › Screen History, not a copy (the owner, Nov 21 2026).
-                    // History is already open here, or off, so it opens at once.
+                ToolbarItemGroup(placement: .primaryAction) {
                     NavigationLink {
-                        HistoryGate(whenOff: true) { ScreenHistorySettingsView().settingsPage() }
+                        XiaHistoryPermissionsPage().settingsPage()
                     } label: {
-                        Label("Screen History Settings", systemImage: "gearshape")
+                        Label("App 权限", systemImage: "lock.shield")
+                    }
+                    NavigationLink {
+                        ScreenHistorySettingsView().settingsPage()
+                    } label: {
+                        Label("读屏设置", systemImage: "gearshape")
                     }
                     .accessibilityIdentifier("senses.settings")
                 }
             }
         }
-        // No Ask Poki bar on Senses (the owner, Nov 21 2026): the timeline is the whole page, with the
-        // zoom bar BacktapeLibrary puts at its foot.
-        .task(id: "\(capture.changes) \(lock.unlocked)") { await load() }
+        .task(id: "\(capture.changes) \(lock.canViewOnDevice)") { await load() }
     }
 
     private func load() async {
-        guard lock.unlocked else { layout = BacktapeLayout(); loaded = false; return }
+        guard lock.canViewOnDevice else { layout = BacktapeLayout(); loaded = false; return }
         await XiaNotificationInbox.shared.drain()
         await capture.tidy()
         let entries = await HistoryStore.shared.recent()
-        guard lock.unlocked, !Task.isCancelled else { return }
+        guard lock.canViewOnDevice, !Task.isCancelled else { return }
         layout = BacktapeLayout.build(entries)
         loaded = true
     }
@@ -128,28 +151,14 @@ struct HistoryPage: View {
 
 // MARK: Settings
 
-/// Screen History's one settings page (the owner, Nov 21 2026): Settings › Screen History and the gear
-/// on Senses open this same view, so both show and change one set of settings. Its switch and status,
-/// what the history is used for, which apps are read, how long it is kept (on the page, not one row
-/// further), the loopback shortcut it needs, and Clear History, which asks twice: which part, then the
-/// system prompt. Callers put it behind `HistoryGate(whenOff: true)`.
+/// Recording, storage and optional connection recovery settings.
 struct ScreenHistorySettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @ObservedObject private var capture = HistoryCapture.shared
-    @ObservedObject private var lock = HistoryLock.shared
     @State private var size: (entries: Int, bytes: Int64) = (0, 0)
-    @State private var clearing = false
+    @State private var clearingInProgress = false
     @State private var cleared = 0
-    @State private var needsShortcut = false
-    @State private var warnsRisk = false
-
-    /// The switch, with the shortcut's check, and the warning first on an iPhone without Face ID or
-    /// Touch ID (the owner, Nov 21 2026: Senses is not available there until it is acknowledged).
-    private var enabled: Binding<Bool> {
-        let gated = HistoryReconnect.gated($capture.enabled, refused: $needsShortcut)
-        return Binding(get: { gated.wrappedValue }, set: { on in
-            if on, lock.needsRiskAcknowledgement { warnsRisk = true } else { gated.wrappedValue = on }
-        })
-    }
 
     /// Only while Screen History is on: off, the switch above already says so.
     private var recordingStatus: String {
@@ -162,19 +171,17 @@ struct ScreenHistorySettingsView: View {
     var body: some View {
         List {
             Section {
-                Toggle(isOn: enabled) {
-                    SettingsRow(title: "Screen History", symbol: "rectangle.stack")
+                Toggle(isOn: $capture.enabled) {
+                    SettingsRow(title: "读取已授权 App 的页面", symbol: "rectangle.stack")
                 }
                 .accessibilityIdentifier("screenHistory.enabled")
-                .alert("Set Up the Shortcut First", isPresented: $needsShortcut) {
-                    Button("OK", role: .cancel) {}
-                } message: {
-                    Text("请创建并运行「xiavis回环」，再开启读页面。")
-                }
                 if capture.enabled {
-                    SettingsRow(title: "Status", symbol: "dot.radiowaves.left.and.right", value: recordingStatus)
-                        .accessibilityElement(children: .combine)
+                    SettingsRow(title: "状态", symbol: "dot.radiowaves.left.and.right", value: recordingStatus)
                         .accessibilityIdentifier("screenHistory.status")
+                    if (!model.loopback.isWorking || model.pairingPath == nil || model.pairingTrouble != nil),
+                       let url = URL(string: "xiaminger://connection") {
+                        Button("打开本地连接") { openURL(url) }
+                    }
                 }
             } footer: {
                 Group {
@@ -187,7 +194,7 @@ struct ScreenHistorySettingsView: View {
 
             Section {
                 NavigationLink {
-                    HistoryGate { XiaHistoryPermissionsPage().settingsPage() }
+                    XiaHistoryPermissionsPage().settingsPage()
                 } label: {
                     SettingsRow(title: "App 权限", symbol: "lock.shield")
                 }
@@ -238,16 +245,19 @@ struct ScreenHistorySettingsView: View {
                 .settingsFooter()
             }
 
-            // Always here: Screen History cannot be turned on before the shortcut ran once.
+            // Optional recovery for switching networks.
             CellularShortcutSection()
 
             Section {
-                Button(role: .destructive) {
-                    clearing = true
+                Menu {
+                    Button("最近 10 分钟", role: .destructive) { clear { await capture.clear(last: 600) } }
+                    Button("最近 1 小时", role: .destructive) { clear { await capture.clear(last: 3600) } }
+                    Button("最近 24 小时", role: .destructive) { clear { await capture.clear(last: 86_400) } }
+                    Button("清空全部历史", role: .destructive) { clear { await capture.clearEverything() } }
                 } label: {
-                    Text("Clear History").frame(maxWidth: .infinity)
+                    Label("选择要清除的历史范围", systemImage: "trash")
                 }
-                .disabled(size.entries == 0 || lock.asking)
+                .disabled(size.entries == 0 || clearingInProgress)
                 .accessibilityIdentifier("screenHistory.clear")
             }
         }
@@ -255,31 +265,15 @@ struct ScreenHistorySettingsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sensoryFeedback(.success, trigger: cleared)
         .task(id: capture.changes) { size = await HistoryStore.shared.size() }
-        .alert(isPresented: $warnsRisk) {
-            Alert(title: HistoryRiskText.title, message: HistoryRiskText.body,
-                  primaryButton: .destructive(Text("Turn On Anyway")) {
-                      lock.acceptRisk()
-                      HistoryReconnect.gated($capture.enabled, refused: $needsShortcut).wrappedValue = true
-                  },
-                  secondaryButton: .cancel())
-        }
-        .confirmationDialog("Clear History", isPresented: $clearing, titleVisibility: .visible) {
-            Button("Last 10 Minutes", role: .destructive) { clear { await capture.clear(last: 600) } }
-            Button("Last Hour", role: .destructive) { clear { await capture.clear(last: 3600) } }
-            Button("Last Day", role: .destructive) { clear { await capture.clear(last: 86_400) } }
-            Button("Everything", role: .destructive) { clear { await capture.clearEverything() } }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("What is cleared cannot be brought back.")
-        }
     }
 
-    /// The second ask: the system prompt, then the clearing.
     private func clear(_ work: @escaping () async -> Void) {
+        guard HistoryLock.shared.canViewOnDevice, !clearingInProgress else { return }
+        clearingInProgress = true
         Task {
-            guard await lock.confirm(AppLocalization.text("Clear Screen History")) else { return }
             await work()
             cleared += 1
+            clearingInProgress = false
         }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// The apps on this iPhone and their bundle ids, for the chat's agent (`find_app`). A model that
 /// recalls a bundle id guesses: a tester's 淘宝 and 美团 tasks (Nov 13 2026) were refused as "no app
@@ -18,6 +19,7 @@ import Foundation
 /// do send something to itunes.apple.com, one request at a time: find_app's search sends the name or
 /// purpose asked for, and an icon the phone lacks is looked up by its one bundle id (AppIconStore).
 @MainActor
+@Observable
 final class InstalledApps {
     static let shared = InstalledApps()
 
@@ -40,14 +42,18 @@ final class InstalledApps {
     static let cacheMaxAge: TimeInterval = 30 * 86_400
 
     init() {
-        if let saved = Self.savedList() { publish(saved, current: false) }
+        if let saved = Self.savedList() {
+            last = saved
+            publish(saved.apps, current: false)
+        }
     }
 
-    private static func savedList() -> [App]? {
+    private static func savedList() -> (apps: [App], at: Date)? {
         let file = cacheFile
         guard let written = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { return nil }
         guard Date().timeIntervalSince(written) < cacheMaxAge else { try? FileManager.default.removeItem(at: file); return nil }
-        return (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([App].self, from: $0) }
+        guard let data = try? Data(contentsOf: file), let apps = try? JSONDecoder().decode([App].self, from: data) else { return nil }
+        return (apps, written)
     }
 
     /// The list goes to the names, icons and capsules (DynamicApps), and to the file when `save`.
@@ -96,7 +102,16 @@ final class InstalledApps {
         var readAt: Date
     }
 
-    /// The signer's way to the phone (AppModel sets it with the signer's): nil while the loopback is down.
+    enum Availability: Equatable {
+        case checking, offline, notPaired, pairingFailed, ready
+    }
+
+    var connectionAvailability: (() -> Availability)?
+    var availability: Availability {
+        connectionAvailability?() ?? (phone() == nil ? .offline : .ready)
+    }
+
+    /// The signer's way to the phone, supplied by the live AppModel.
     var phone: () -> [String: Any]? = { nil }
     /// Sends one request to the signer and gives its answer as it came ({"v": value}).
     var call: ([String: Any]) async throws -> Data = { try await SignerBridge.call($0) }
@@ -120,14 +135,26 @@ final class InstalledApps {
 
     private var pendingRead: Task<Inventory?, Never>?
     private var last: (apps: [App], at: Date)?
+    private var hasLiveRead = false
     private(set) var lastProblem: String?
     private static let maxAge: TimeInterval = 300
 
-    /// The phone's list, read again after five minutes. When that read fails, the older list comes
-    /// back marked not fresh; nil when the list was never read.
-    func list() async -> Inventory? {
-        if let last, now().timeIntervalSince(last.at) < Self.maxAge { return Inventory(apps: last.apps, fresh: true, readAt: last.at) }
+    var isReading: Bool { pendingRead != nil }
+
+    func connectionLost() {
+        hasLiveRead = false
+        DynamicApps.clearCurrent()
+    }
+
+    var inventory: Inventory? {
+        let fresh = availability == .ready && hasLiveRead && lastProblem == nil
+        return last.map { Inventory(apps: $0.apps, fresh: fresh && now().timeIntervalSince($0.at) < Self.maxAge, readAt: $0.at) }
+    }
+
+    /// A manual refresh bypasses the five-minute cache; concurrent callers join the in-flight read.
+    func list(force: Bool = false) async -> Inventory? {
         if let pendingRead { return await pendingRead.value }
+        if !force, let inventory, inventory.fresh { return inventory }
         let read = Task { await refreshList() }
         pendingRead = read
         defer { pendingRead = nil }
@@ -135,22 +162,31 @@ final class InstalledApps {
     }
 
     private func refreshList() async -> Inventory? {
-        if let request = phone() {
-            do {
-                let read = try await fetch(request)
-                let at = now()
-                last = (apps: read, at: at); lastProblem = nil
-                publish(read, save: true, current: true)
-                return Inventory(apps: read, fresh: true, readAt: at)
-            } catch {
-                lastProblem = error.localizedDescription
+        guard availability == .ready, let request = phone() else {
+            lastProblem = nil
+            hasLiveRead = false
+            DynamicApps.clearCurrent()
+            return inventory
+        }
+        do {
+            let read = try await fetch(request)
+            let at = now()
+            guard availability == .ready,
+                  (phone()?["pairing_file"] as? String) == (request["pairing_file"] as? String) else {
+                hasLiveRead = false
                 DynamicApps.clearCurrent()
+                return inventory
             }
-        } else {
-            lastProblem = "the loopback to the phone is not on"
+            last = (apps: read, at: at)
+            hasLiveRead = true
+            lastProblem = nil
+            publish(read, save: true, current: true)
+        } catch {
+            lastProblem = error.localizedDescription
+            hasLiveRead = false
             DynamicApps.clearCurrent()
         }
-        return last.map { Inventory(apps: $0.apps, fresh: false, readAt: $0.at) }
+        return inventory
     }
 
     /// Whether `id` is on this phone: true when the list holds it or iOS has its icon, false only when

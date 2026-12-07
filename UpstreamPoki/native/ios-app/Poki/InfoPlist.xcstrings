@@ -1,246 +1,246 @@
 {
-  "sourceLanguage" : "en",
-  "strings" : {
-    "CFBundleDisplayName" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "待办"
+  "sourceLanguage": "en",
+  "strings": {
+    "CFBundleDisplayName": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis"
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "待办"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "待辦"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis"
           }
         }
       }
     },
-    "NSPhotoLibraryUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr shows recent photos when you choose one to include in a conversation."
+    "NSPhotoLibraryUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis shows recent photos when you choose one to include in a conversation."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你选择在对话中添加照片时，xiavis会显示最近的照片。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你选择在对话中添加照片时，xiavis会显示最近的照片。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你選擇在對話中加入照片時，夏銘貳會顯示最近的照片。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你選擇在對話中加入照片時，xiavis會顯示最近的照片。"
           }
         }
       }
     },
-    "NSCameraUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr uses the camera for photos you choose to include and for scanning pairing codes."
+    "NSCameraUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis uses the camera for photos you choose to include and for scanning pairing codes."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "xiavis使用相机拍摄你选择添加的照片和扫描配对码。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis使用相机拍摄你选择添加的照片和扫描配对码。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "夏銘貳使用相機拍攝你選擇加入的照片和掃描配對碼。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis使用相機拍攝你選擇加入的照片和掃描配對碼。"
           }
         }
       }
     },
-    "NSFaceIDUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr uses Face ID to unlock Screen History."
+    "NSFaceIDUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis uses Face ID to unlock Screen History."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "xiavis使用面容 ID 解锁屏幕记录。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis使用面容 ID 解锁屏幕记录。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "夏銘貳使用 Face ID 解鎖螢幕記錄。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis使用 Face ID 解鎖螢幕記錄。"
           }
         }
       }
     },
-    "NSLocalNetworkUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr connects to this iPhone’s developer services for pairing and authorized Screen History, and to the voice bridge you configure."
+    "NSLocalNetworkUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis connects to this iPhone’s developer services for pairing and authorized Screen History, and to the voice bridge you configure."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "xiavis连接此 iPhone 的开发者服务以配对并记录已授权的页面，也可连接你设置的语音桥接。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis连接此 iPhone 的开发者服务以配对并记录已授权的页面，也可连接你设置的语音桥接。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "夏銘貳連線此 iPhone 的開發者服務以配對並記錄已授權的頁面，也可連線你設定的語音橋接。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis連線此 iPhone 的開發者服務以配對並記錄已授權的頁面，也可連線你設定的語音橋接。"
           }
         }
       }
     },
-    "NSLocationAlwaysAndWhenInUseUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr uses your location for enabled visits and reminders and, when enabled, to keep its connection available in the background. Precise coordinates stay on this iPhone."
+    "NSLocationAlwaysAndWhenInUseUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis uses location events for the places and trips you enable. Precise coordinates stay on this iPhone."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "xiavis使用位置记录你启用的到访和提醒。启用后台连接时也会使用此权限。精确坐标留在这台 iPhone 上。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis 使用你启用的地点和行程事件提供到站提示。精确坐标留在设备。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "夏銘貳使用位置記錄你啟用的到訪和提醒。啟用背景連線時也會使用此權限。精確座標留在這台 iPhone 上。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis 使用你啟用的地點和行程事件提供到站提示。精確座標留在裝置。"
           }
         }
       }
     },
-    "NSLocationWhenInUseUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr uses your location for places and reminders you enable. Precise coordinates stay on this iPhone."
+    "NSLocationWhenInUseUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis uses your current location to set up the places and trips you enable. Precise coordinates stay on this iPhone."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "xiavis使用位置处理你启用的地点和提醒。精确坐标留在这台 iPhone 上。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis 使用当前位置设置你启用的地点和行程。精确坐标留在设备。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "夏銘貳使用位置處理你啟用的地點和提醒。精確座標留在這台 iPhone 上。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis 使用目前位置設定你啟用的地點和行程。精確座標留在裝置。"
           }
         }
       }
     },
-    "NSScreenCaptureUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr uses app audio only when you choose to share it in Voice."
+    "NSScreenCaptureUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis uses app audio only when you choose to share it in Voice."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你在语音对话中选择共享 App 声音时，xiavis会使用该音频。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在语音对话中选择共享 App 声音时，xiavis会使用该音频。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你在語音對話中選擇共享 App 聲音時，夏銘貳會使用該音訊。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在語音對話中選擇共享 App 聲音時，xiavis會使用該音訊。"
           }
         }
       }
     },
-    "NSMicrophoneUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr sends microphone audio to the voice service you configure when you start Voice."
+    "NSMicrophoneUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis sends microphone audio to the voice service you configure when you start Voice."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你启动语音对话时，xiavis会将麦克风音频发送给你设置的语音服务。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你启动语音对话时，xiavis会将麦克风音频发送给你设置的语音服务。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你啟動語音對話時，夏銘貳會將麥克風音訊傳送給你設定的語音服務。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你啟動語音對話時，xiavis會將麥克風音訊傳送給你設定的語音服務。"
           }
         }
       }
     },
-    "NSSpeechRecognitionUsageDescription" : {
-      "comment" : "Info.plist",
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "XiaMingEr uses speech recognition for dictation and transcription when you choose to record audio."
+    "NSSpeechRecognitionUsageDescription": {
+      "comment": "Info.plist",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "xiavis uses speech recognition for dictation and transcription when you choose to record audio."
           }
         },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你选择录音时，xiavis会使用语音识别进行听写和转录。"
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你选择录音时，xiavis会使用语音识别进行听写和转录。"
           }
         },
-        "zh-Hant" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "你選擇錄音時，夏銘貳會使用語音辨識進行聽寫和轉錄。"
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你選擇錄音時，xiavis會使用語音辨識進行聽寫和轉錄。"
           }
         }
       }
     }
   },
-  "version" : "1.0"
+  "version": "1.0"
 }

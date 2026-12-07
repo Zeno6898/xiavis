@@ -155,7 +155,7 @@ extension PokiCore {
             let summariesOpen = await xiaHistoryIsOpen(using: surface.summaryAccess)
             let canReadTodos = surface.todayTodos != nil ? await surface.canReadTodos() : false
             return xiaResult([
-                "service": "xia-todo",
+                "service": "xiavis",
                 "scope": [
                     "summaries": .bool(summariesOpen),
                     "originals": .bool(originalsOpen),

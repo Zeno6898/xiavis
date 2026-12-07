@@ -1,23 +1,23 @@
 # Windows 安装与云端维护
 
-xiavis v0.2.0 在私有仓库使用 GitHub 的 `xcode-27` 构建设备版 IPA，装到 iPhone 后显示为「待办」。在 Windows 端完成独立签名和安装后，可以在 App 里完成配对和连接。Windows 关机时，Codex Cloud 仍可修改代码并提交构建。
+xiavis v0.3.0 在私有仓库使用 GitHub 的 `xcode-27` 构建设备版 IPA，装到 iPhone 后显示为「xiavis」。在 Windows 端完成独立签名和安装后，可以在 App 里完成配对和连接。Windows 关机时，Codex Cloud 仍可修改代码并提交构建。
 
 ## 下载设备构建
 
-在 GitHub 的 Actions 中选择 `Build XiaMingEr Senses unsigned IPA`，对私有分支手动运行。成功后下载 `XiaMingEr-Senses-unsigned-iOS` 并解压。产物保留三天，下载需要仓库读取权限。构建报告 `BUILD.txt` 记录提交、Xcode、iPhoneOS SDK 和版本。编译采用 iPhoneOS 27.1 或更新的 SDK，以支持 Duo 内外屏。未签名 IPA 不含 Apple 证书或描述文件。 [GitHub 私有运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-private-repositories) · [下载构建产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+在 GitHub 的 Actions 中选择 `Build xiavis preview`，对私有分支手动运行。成功后下载 `xiavis-unsigned-iOS` 并解压。产物保留三天，下载需要仓库读取权限。构建报告 `BUILD.txt` 记录提交、Xcode、iPhoneOS SDK 和版本。编译采用 iPhoneOS 27.1 或更新的 SDK，以支持 Duo 内外屏。未签名 IPA 不含 Apple 证书或描述文件。 [GitHub 私有运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-private-repositories) · [下载构建产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
 
 用 PowerShell 核对 IPA 哈希，输出应与随包的 `.sha256` 文件一致。
 
 ```powershell
-Get-FileHash .\XiaMingEr-unsigned.ipa -Algorithm SHA256
-Get-Content .\XiaMingEr-unsigned.ipa.sha256
+Get-FileHash .\xiavis-unsigned.ipa -Algorithm SHA256
+Get-Content .\xiavis-unsigned.ipa.sha256
 ```
 
 ## 签名与安装
 
 1. 在 Windows 安装 [iloader](https://iloader.app/)。按其文档安装 Apple 的 iTunes 设备支持，用数据线连接并解锁 Duo，完成「信任此电脑」，在 iloader 提示时自行登录签名所用的 Apple 账号。 [iloader 使用说明](https://github.com/nab138/iloader#how-to-use)
-2. 在 iloader 选择自己的 Duo，导入 `XiaMingEr-unsigned.ipa`，保留并分别注册随附的 WidgetKit 扩展。项目基准 App ID 是 `local.xiaminger.ios` 和 `local.xiaminger.ios.widgets`。iloader 所用的签名库会加上团队后缀，并让 App 和扩展使用同一个xiavis专用 App Group。手机上实际签名的 ID 需要核对并记录。 [iloader 签名说明](https://iloader.app/)
-3. 按手机提示信任开发者并启用开发者模式。打开「待办」，再确认 Poki 可正常打开。检查「待办」的「今天」页面、快捷指令动作和组件。签名工具如果提示吊销证书，先核对它是否被现有 Poki 使用。
+2. 在 iloader 选择自己的 Duo，导入 `xiavis-unsigned.ipa`，保留并分别注册随附的 WidgetKit 扩展。项目基准 App ID 是 `local.xiaminger.ios` 和 `local.xiaminger.ios.widgets`。iloader 所用的签名库会加上团队后缀，并让 App 和扩展使用同一个xiavis专用 App Group。手机上实际签名的 ID 需要核对并记录。 [iloader 签名说明](https://iloader.app/)
+3. 按手机提示信任开发者并启用开发者模式。打开「xiavis」，再确认 Poki 可正常打开。检查「xiavis」的「今天」页面、快捷指令动作和组件。签名工具如果提示吊销证书，先核对它是否被现有 Poki 使用。
 4. 此后用同一个签名工具、Apple 账号、团队及实际 App ID 覆盖安装。保留现有安装验证记录是否延续。免费个人签名的描述文件有效期是七天，需要由电脑端再次签名安装。 [Apple Personal Team](https://developer.apple.com/help/account/basics/about-your-developer-account/)
 
 [Sideloadly](https://sideloadly.io/) 是另一个 Windows 签名候选。它要求 Apple 网页版 iTunes 和 iCloud。若使用它，先验证签名后主 App 和 WidgetKit 扩展使用同一个xiavis专用 App Group，且快捷指令能看到动作。这两个签名路径都还需在该 Duo 上验证。 [Sideloadly FAQ](https://sideloadly.io/faq)

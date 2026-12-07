@@ -107,7 +107,7 @@ actor XiaNotificationInbox {
 
 @available(iOS 27.0, *)
 struct XiaReceiveNotificationIntent: AppIntent {
-    static let title: LocalizedStringResource = "保存通知到xiavis"
+    static let title: LocalizedStringResource = "保存通知到 xiavis"
     static let description = IntentDescription("保存快捷指令提供的已授权 App 通知字段。")
     static let authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
     static var supportedModes: IntentModes { .background }

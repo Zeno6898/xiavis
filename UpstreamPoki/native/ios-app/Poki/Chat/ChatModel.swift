@@ -435,7 +435,7 @@ final class ChatModel {
 
     private var greeting: [ChatEntry] {
         [ChatEntry(.time(Date())),
-         ChatEntry(.poki(localization.text(LocalizedStringResource("Hi, I’m Nora. What would you like to ask?"))))]
+         ChatEntry(.poki(localization.text(LocalizedStringResource("你好，我是 xiavis 助手。你想问什么？"))))]
     }
 
     private var greetingIDs: [UUID] = []

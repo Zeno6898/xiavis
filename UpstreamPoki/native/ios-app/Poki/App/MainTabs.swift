@@ -123,12 +123,12 @@ struct AgentsView: View {
                     }
                 } header: {
                     Group {
-                        Text("Poki Agent")
+                        Text("xiavis 助手")
                     }
                     .settingsHeader()
                 } footer: {
                     Group {
-                        Text("The model used for Poki chat and voice on this iPhone. Memory stores skills and notes shared across agents.")
+                        Text("设置这台 iPhone 上 xiavis 聊天和语音所用的模型。")
                     }
                     .settingsFooter()
                 }
