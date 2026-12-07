@@ -591,10 +591,10 @@ private struct PairingPage: View {
             Section { Button("Cancel Pairing", role: .destructive) { model.cancelPairing() } }
         case .advertising?:
             Section {
-                Label("Waiting for Settings. Tap Pair with Poki there.", systemImage: "dot.radiowaves.left.and.right")
+                Label("等待系统设置，选择与 XiaMingEr 配对。", systemImage: "dot.radiowaves.left.and.right")
                     .symbolEffect(.pulse, options: .repeating)
                 Label("Open **Settings › Privacy & Security › Developer Mode**.", systemImage: "1.circle").font(.allo(.subheadline))
-                Label("Tap **Pair with Poki** and enter the code from Poki.", systemImage: "2.circle").font(.allo(.subheadline))
+                Label("选择与 **XiaMingEr** 配对，输入xiavis显示的验证码。", systemImage: "2.circle").font(.allo(.subheadline))
             }
             Section {
                 Button("Open Settings", systemImage: "gear") { openSettings(model, for: .pairing) }
@@ -624,8 +624,8 @@ private struct PairingPage: View {
             } else if SetupStep.onDevicePairing {
                 Section {
                     Label("Connect to Wi‑Fi and tap **Start Pairing**. Allow local network access when prompted.", systemImage: "1.circle").font(.allo(.subheadline))
-                    Label("Poki opens the main Settings page. Go to **Privacy & Security › Developer Mode** and tap **Pair with Poki**.", systemImage: "2.circle").font(.allo(.subheadline))
-                    Label("Enter the code from Poki. If you don’t see it in Settings, return here to read it.", systemImage: "3.circle").font(.allo(.subheadline))
+                    Label("在系统设置的 **隐私与安全性 › 开发者模式** 中选择与 **XiaMingEr** 配对。", systemImage: "2.circle").font(.allo(.subheadline))
+                    Label("输入xiavis显示的验证码。可以返回此页查看。", systemImage: "3.circle").font(.allo(.subheadline))
                 } header: {
                     Group {
      Text("How To") 

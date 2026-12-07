@@ -1,6 +1,6 @@
 import Foundation
 
-/// A summary-only grant supplied by the phone. nil revisions deny access.
+/// A history read grant supplied by the phone. A nil revision denies access.
 /// The host advances the revision whenever the grant, device protection status,
 /// or underlying records change in a way that invalidates an in-flight response.
 public struct XiaTodoSummaryAccess: Sendable {
@@ -36,6 +36,7 @@ public struct XiaTodoMCP: Sendable {
     public let canCreateTodo: @Sendable () async -> Bool
     public let todayTodos: Callback?
     public let canReadTodos: @Sendable () async -> Bool
+    public let originalAccess: XiaTodoSummaryAccess?
 
     public init(
         summaries: @escaping Callback,
@@ -44,7 +45,8 @@ public struct XiaTodoMCP: Sendable {
         summaryAccess: XiaTodoSummaryAccess? = nil,
         canCreateTodo: @escaping @Sendable () async -> Bool = { false },
         todayTodos: Callback? = nil,
-        canReadTodos: @escaping @Sendable () async -> Bool = { false }
+        canReadTodos: @escaping @Sendable () async -> Bool = { false },
+        originalAccess: XiaTodoSummaryAccess? = nil
     ) {
         self.summaries = summaries
         self.originals = originals
@@ -53,6 +55,7 @@ public struct XiaTodoMCP: Sendable {
         self.canCreateTodo = canCreateTodo
         self.todayTodos = todayTodos
         self.canReadTodos = canReadTodos
+        self.originalAccess = originalAccess
     }
 }
 
@@ -148,13 +151,8 @@ extension PokiCore {
 
         switch name {
         case "status":
-            let originalsOpen = config.screenHistory?.isEnabled() == true
-            let summariesOpen: Bool
-            if let summaryAccess = surface.summaryAccess {
-                summariesOpen = await summaryAccess.revision() != nil
-            } else {
-                summariesOpen = originalsOpen
-            }
+            let originalsOpen = await xiaHistoryIsOpen(using: surface.originalAccess)
+            let summariesOpen = await xiaHistoryIsOpen(using: surface.summaryAccess)
             let canReadTodos = surface.todayTodos != nil ? await surface.canReadTodos() : false
             return xiaResult([
                 "service": "xia-todo",
@@ -171,7 +169,7 @@ extension PokiCore {
                 return xiaError("Invalid arguments for history summaries.")
             }
             return await xiaHistoryResponse(args, answerBy: answerBy, callback: surface.summaries,
-                                            summaryAccess: surface.summaryAccess)
+                                            access: surface.summaryAccess)
         case "screen_originals":
             guard let sourceIDs = args["source_ids"]?.array, (1...20).contains(sourceIDs.count),
                   sourceIDs.allSatisfy({ xiaValidString($0, maxLength: 128) }),
@@ -179,7 +177,8 @@ extension PokiCore {
                   xiaValidStrings(args, names: ["cursor"]) else {
                 return xiaError("Invalid arguments for original records.")
             }
-            return await xiaHistoryResponse(args, answerBy: answerBy, callback: surface.originals)
+            return await xiaHistoryResponse(args, answerBy: answerBy, callback: surface.originals,
+                                            access: surface.originalAccess)
         case "today_todos":
             guard xiaValidLimit(args["limit"], maximum: 50),
                   xiaValidStrings(args, names: ["cursor"]) else {
@@ -210,15 +209,20 @@ extension PokiCore {
         }
     }
 
+    private func xiaHistoryIsOpen(using access: XiaTodoSummaryAccess?) async -> Bool {
+        if let access { return await access.revision() != nil }
+        return config.screenHistory?.isEnabled() == true
+    }
+
     private func xiaHistoryResponse(
         _ args: JSON, answerBy: Double?, callback: XiaTodoMCP.Callback,
-        summaryAccess: XiaTodoSummaryAccess? = nil
+        access: XiaTodoSummaryAccess?
     ) async -> ToolResult {
         let revision: @Sendable () async -> UInt64?
         let check: @Sendable (String, String) async -> ScreenHistoryVerdict
-        if let summaryAccess {
-            revision = summaryAccess.revision
-            check = summaryAccess.check
+        if let access {
+            revision = access.revision
+            check = access.check
         } else {
             guard let source = config.screenHistory, let sourceCheck = source.check else {
                 return xiaError("History access is unavailable on this iPhone.")

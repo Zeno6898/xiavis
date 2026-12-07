@@ -12,17 +12,22 @@ enum XiaHistoryMCP {
         return HistoryCapture.summaryAccessRevision
     }
 
+    static func originalRevision() -> UInt64? {
+        guard UIApplication.shared.isProtectedDataAvailable, !HistoryCapture.shared.screenOff, !originalApps().isEmpty else { return nil }
+        return HistoryCapture.summaryAccessRevision
+    }
+
     static func summaries(_ arguments: JSON) async throws -> JSON {
-        guard let revision = summaryRevision() else { throw QueryError.unavailable }
+        guard let revision = summaryRevision() else { throw XiaTodoMCPError.accessDenied }
         let now = Date()
         let allowed = XiaHistoryPolicy.allowedApps(.summary)
         let app = arguments["app_bundle_id"]?.string?.lowercased()
         let apps = app.map { allowed.intersection([$0]) } ?? allowed
         let start = try date(arguments["start"]) ?? Calendar.current.startOfDay(for: now)
         let end = try date(arguments["end"]) ?? now.addingTimeInterval(1)
-        guard start < end else { throw QueryError.arguments }
+        guard start < end else { throw XiaTodoMCPError.invalidArguments }
         let before = try arguments["cursor"].map { value in
-            guard let string = value.string, let parsed = Int64(string), parsed > 0 else { throw QueryError.arguments }
+            guard let string = value.string, let parsed = Int64(string), parsed > 0 else { throw XiaTodoMCPError.invalidArguments }
             return parsed
         } ?? Int64.max
         let limit = try limit(arguments["limit"], allowed: 1...50, defaultsTo: 12)
@@ -30,7 +35,7 @@ enum XiaHistoryMCP {
         await XiaNotificationInbox.shared.drain()
         let rows = await HistoryStore.shared.indexedHistory(from: start, to: end, before: before, apps: apps,
                                                              query: XiaHistoryFacts.normalizedQuery(query), limit: 512)
-        guard summaryRevision() == revision else { throw QueryError.unavailable }
+        guard summaryRevision() == revision else { throw XiaTodoMCPError.accessDenied }
         let rowsAllowed = rows.filter { canShare($0.app, source: $0.source, rule: .summary) }
         var response: [JSON] = []
         var last: Int64?
@@ -52,25 +57,26 @@ enum XiaHistoryMCP {
     }
 
     static func originals(_ arguments: JSON) async throws -> JSON {
-        guard let revision = HistoryCapture.agentQueryRevision else { throw QueryError.unavailable }
-        guard let rawIDs = arguments["source_ids"]?.array, (1...20).contains(rawIDs.count) else { throw QueryError.arguments }
+        guard let revision = originalRevision() else { throw XiaTodoMCPError.accessDenied }
+        guard let rawIDs = arguments["source_ids"]?.array, (1...20).contains(rawIDs.count) else { throw XiaTodoMCPError.invalidArguments }
         let ids = try Set(rawIDs.map { value -> SourceID in
-            guard let string = value.string, let id = SourceID(string) else { throw QueryError.arguments }
+            guard let string = value.string, let id = SourceID(string) else { throw XiaTodoMCPError.invalidArguments }
             return id
         })
         let count = try limit(arguments["limit"], allowed: 1...20, defaultsTo: 6)
         let cursor = try arguments["cursor"].map { value in
-            guard let string = value.string, let parsed = RawCursor(string) else { throw QueryError.arguments }
+            guard let string = value.string, let parsed = RawCursor(string) else { throw XiaTodoMCPError.invalidArguments }
             return parsed
         }
-        let apps = XiaHistoryPolicy.allowedApps(.original)
+        let apps = originalApps()
         let candidates = await HistoryStore.shared.xiaOriginals(ids: Set(ids.map(\.number)), apps: apps)
-        guard HistoryCapture.agentQueryRevision == revision else { throw QueryError.unavailable }
+        guard originalRevision() == revision, originalApps() == apps else { throw XiaTodoMCPError.accessDenied }
         let rows = candidates.filter {
-            ids.contains(SourceID(number: $0.id, kind: $0.source)) && canShare($0.app, source: $0.source, rule: .original)
+            apps.contains($0.app.lowercased()) && ids.contains(SourceID(number: $0.id, kind: $0.source))
+                && canShare($0.app, source: $0.source, rule: .original)
         }
         let startRow = try cursor.map { position in
-            guard let index = rows.firstIndex(where: { $0.id == position.id }) else { throw QueryError.staleCursor }
+            guard let index = rows.firstIndex(where: { $0.id == position.id }) else { throw XiaTodoMCPError.staleCursor }
             return index
         } ?? 0
         var output: [JSON] = []
@@ -79,13 +85,13 @@ enum XiaHistoryMCP {
             let fields = rawFields(row)
             let startField = index == startRow ? cursor?.field ?? 0 : 0
             if cursor != nil, index == startRow, !fields.indices.contains(startField) {
-                throw QueryError.staleCursor
+                throw XiaTodoMCPError.staleCursor
             }
             for field in fields.indices.dropFirst(startField) {
                 let part = fields[field]
                 var offset = index == startRow && field == startField ? cursor?.offset ?? 0 : 0
                 let scalars = part.text.unicodeScalars
-                guard offset < scalars.count else { throw QueryError.staleCursor }
+                guard offset < scalars.count else { throw XiaTodoMCPError.staleCursor }
                 var remaining = scalars.dropFirst(offset)
                 while !remaining.isEmpty {
                     let piece = remaining.prefix(220)
@@ -95,6 +101,7 @@ enum XiaHistoryMCP {
                                    previous: previous)
                     let candidate = packet("originals", output + [item], cursor: position.value)
                     if output.count >= count || candidate.data().count > responseBytes {
+                        guard originalRevision() == revision, originalApps() == apps else { throw XiaTodoMCPError.accessDenied }
                         return packet("originals", output, cursor: position.value)
                     }
                     output.append(item)
@@ -103,15 +110,16 @@ enum XiaHistoryMCP {
                 }
             }
         }
+        guard originalRevision() == revision, originalApps() == apps else { throw XiaTodoMCPError.accessDenied }
         return packet("originals", output, cursor: nil)
     }
 
     static func todoEvidence(sourceID: String) async throws -> XiaTodayEvidence {
-        guard let revision = summaryRevision() else { throw QueryError.unavailable }
-        guard let id = SourceID(sourceID) else { throw QueryError.arguments }
+        guard let revision = summaryRevision() else { throw XiaTodoMCPError.accessDenied }
+        guard let id = SourceID(sourceID) else { throw XiaTodoMCPError.invalidArguments }
         guard let row = await HistoryStore.shared.xiaEvidence(id: id.number), row.source == id.kind,
               summaryRevision() == revision, canShare(row.app, source: row.source, rule: .summary) else {
-            throw QueryError.unavailable
+            throw XiaTodoMCPError.accessDenied
         }
         return row.source == "notification"
             ? .notification(entryID: id.number, appBundleID: row.app, at: row.at)
@@ -122,6 +130,13 @@ enum XiaHistoryMCP {
         guard XiaHistoryPolicy.allows(rule, app: app) else { return false }
         if source == "notification" { return XiaHistoryPolicy.allows(.notification, app: app) }
         return source == "screen" && HistoryCapture.shared.enabled && HistoryCapture.shared.keeps(app)
+    }
+
+    private static func originalApps() -> Set<String> {
+        if HistoryCapture.agentQueryRevision != nil, UIApplication.shared.applicationState != .background {
+            return XiaHistoryPolicy.allowedApps(.original)
+        }
+        return XiaOriginalAccess.shared.activeApp.map { [$0] } ?? []
     }
 
     private static func summary(_ row: XiaIndexedHistory) -> JSON {
@@ -180,18 +195,18 @@ enum XiaHistoryMCP {
 
     private static func date(_ value: JSON?) throws -> Date? {
         guard let value else { return nil }
-        guard let text = value.string else { throw QueryError.arguments }
+        guard let text = value.string else { throw XiaTodoMCPError.invalidArguments }
         let parser = ISO8601DateFormatter()
         if let result = parser.date(from: text) { return result }
         parser.formatOptions.insert(.withFractionalSeconds)
-        guard let result = parser.date(from: text) else { throw QueryError.arguments }
+        guard let result = parser.date(from: text) else { throw XiaTodoMCPError.invalidArguments }
         return result
     }
 
     private static func limit(_ value: JSON?, allowed: ClosedRange<Int>, defaultsTo: Int) throws -> Int {
         guard let value else { return defaultsTo }
         guard let count = value.double, count.rounded() == count, count >= Double(allowed.lowerBound),
-              count <= Double(allowed.upperBound) else { throw QueryError.arguments }
+              count <= Double(allowed.upperBound) else { throw XiaTodoMCPError.invalidArguments }
         return Int(count)
     }
 
@@ -222,18 +237,6 @@ enum XiaHistoryMCP {
             guard parts.count == 3, let id = Int64(parts[0]), let field = Int(parts[1]),
                   let offset = Int(parts[2]), id > 0, field >= 0, offset >= 0 else { return nil }
             self.init(id: id, field: field, offset: offset)
-        }
-    }
-
-    private enum QueryError: LocalizedError {
-        case unavailable, arguments, staleCursor
-
-        var errorDescription: String? {
-            switch self {
-            case .unavailable: "History is locked, disabled, or not authorized."
-            case .arguments: "Check the source IDs, date range, limit and cursor."
-            case .staleCursor: "History changed. Start the original query again without a cursor."
-            }
         }
     }
 }

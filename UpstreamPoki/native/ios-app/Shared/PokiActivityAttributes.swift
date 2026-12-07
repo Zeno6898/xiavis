@@ -191,5 +191,8 @@ enum SharedContainer {
     }()
     static var url: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroup) }
     static var thumbnailURL: URL? { url?.appendingPathComponent("activity-thumbnail.jpg") }
-    static var defaults: UserDefaults { UserDefaults(suiteName: appGroup) ?? .standard }
+    static var defaults: UserDefaults {
+        guard url != nil else { return .standard }
+        return UserDefaults(suiteName: appGroup) ?? .standard
+    }
 }

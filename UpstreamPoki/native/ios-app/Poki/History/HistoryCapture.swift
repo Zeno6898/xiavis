@@ -763,6 +763,7 @@ final class HistoryCapture: ObservableObject {
 
     private func deviceLockChanged() {
         guard lockedOrDark else { return }
+        XiaOriginalAccess.shared.revoke()
         HistoryLock.shared.lock()
         HistoryStore.shared.close()
         // A run with no end is held through the lock and keeps its tunnel: unlocked on

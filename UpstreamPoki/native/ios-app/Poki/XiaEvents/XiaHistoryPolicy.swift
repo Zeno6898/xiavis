@@ -28,6 +28,7 @@ enum XiaHistoryPolicy {
         guard apps.contains(id) != allowed else { return }
         if allowed { apps.insert(id) } else { apps.remove(id) }
         UserDefaults.standard.set(apps.sorted(), forKey: rule.defaultsKey)
+        if rule == .original, !allowed { XiaOriginalAccess.shared.revoke(app: id) }
         HistoryCapture.sharingChanged()
     }
 

@@ -26,7 +26,7 @@
 | `today_todos` | 今日、逾期和今天完成的待办 |
 | `create_todo` | 用幂等编号写入手机待办，可选时间、地点 ID 和来源记录 ID |
 
-外部摘要与原文权限按 App 分开。读取待办与新增待办也分别授权，默认关闭。原文读取还须满足本机屏幕历史的分享保护。ChatGPT 自定义 MCP 的移动端入口、语音及写入支持需要在用户账户实测。 [ChatGPT 自定义连接](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+外部摘要与原文权限按 App 分开。读取待办与新增待办也分别授权，默认关闭。从同台 iPhone 切到 ChatGPT 前，可在该 App 的原文权限页验证身份并授予十分钟访问，锁屏或到期会关闭。原文仍经本机分享审核。ChatGPT 自定义 MCP 的移动端入口、语音及写入支持需要在用户账户实测。 [ChatGPT 自定义连接](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
 
 - [上游版本、授权和实际引入范围](Docs/Upstream.md)
 - [源码、构建和 Duo 验证记录](Docs/Verification.md)

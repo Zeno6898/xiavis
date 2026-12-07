@@ -65,6 +65,7 @@ private struct XiaSourceSettings: View {
 
     @ObservedObject private var capture = HistoryCapture.shared
     @ObservedObject private var lock = HistoryLock.shared
+    @ObservedObject private var originalAccess = XiaOriginalAccess.shared
     @State private var notifications = false
     @State private var summaries = false
     @State private var originals = false
@@ -87,8 +88,17 @@ private struct XiaSourceSettings: View {
             Section {
                 Toggle("允许 Nora 查摘要", isOn: $summaries)
                 Toggle("允许 Nora 取原文", isOn: $originals)
+                if let window = originalAccess.window, window.app == app.id.lowercased() {
+                    LabeledContent("原文临时授权至", value: window.expiresAt.formatted(date: .omitted, time: .shortened))
+                    Button("结束临时授权", role: .destructive) { originalAccess.revoke(app: app.id) }
+                } else if originals {
+                    Button("临时授权 Nora 查询原文 10 分钟") {
+                        Task { await originalAccess.authorize(app: app.id) }
+                    }
+                    .disabled(lock.asking)
+                }
             } footer: {
-                Text("摘要可在设备解锁时由已连接的 Nora 查询。原文须通过本机历史认证和分享审核。")
+                Text("临时授权后可切到同一部 iPhone 上的 ChatGPT 查询此 App 的原文。锁屏、到期或关掉原文权限会撤销授权，原文仍经过分享审核。")
             }
             Section {
                 Button("删除此 App 的记录", role: .destructive) {

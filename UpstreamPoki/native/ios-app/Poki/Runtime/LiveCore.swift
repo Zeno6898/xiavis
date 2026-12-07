@@ -46,7 +46,11 @@ final class LiveCore: CoreSession {
             ),
             canCreateTodo: { await XiaRemoteTodos.allowed },
             todayTodos: { try await XiaRemoteTodos.today($0) },
-            canReadTodos: { await XiaRemoteTodos.canRead }
+            canReadTodos: { await XiaRemoteTodos.canRead },
+            originalAccess: XiaTodoSummaryAccess(
+                revision: { await XiaHistoryMCP.originalRevision() },
+                check: { await SensesContext.checkOutside($0, arguments: $1) }
+            )
         )
         core = PokiCore(config: config, host: host, transport: transport)
         (events, continuation) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(64))

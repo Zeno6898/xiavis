@@ -96,6 +96,7 @@ final class HistoryLock: ObservableObject {
             },
             center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    XiaOriginalAccess.shared.revoke()
                     self?.protectedDataUnavailable = true
                     self?.attempt = nil
                     self?.apply(.deviceLocked)
