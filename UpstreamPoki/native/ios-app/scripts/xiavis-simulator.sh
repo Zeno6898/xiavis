@@ -25,9 +25,12 @@ fi
 read -r runtime device_type <<< "$runtime_and_type"
 
 rustup target add --toolchain stable aarch64-apple-ios-sim
-native/launcher/fetch-idevice.sh
-cargo +stable build --release --locked --target aarch64-apple-ios-sim --manifest-path native/launcher/Cargo.toml
+if [[ ! -s native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a ]]; then
+  native/launcher/fetch-idevice.sh
+  cargo +stable build --release --locked --target aarch64-apple-ios-sim --manifest-path native/launcher/Cargo.toml
+fi
 native/codex-voice/build.sh build aarch64-apple-ios-sim
+printf 'libraries=true\n' >> "$GITHUB_OUTPUT"
 
 device=$(xcrun simctl create "xiavis smoke test" "$device_type" "$runtime")
 cleanup() {

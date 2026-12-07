@@ -117,6 +117,28 @@ jobs:
         working-directory: .
         run: swift test
 
+      - name: Build unsigned Release app
+        run: |
+          xcodebuild -quiet build \
+            -project native/ios-app/PokiExternal.xcodeproj \
+            -scheme Poki -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/xia-senses-build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
+            ARCHS=arm64 \
+            POKI_BUNDLE_ID="$XIA_BUNDLE_ID" POKI_APP_GROUP="$XIA_APP_GROUP" \
+            MARKETING_VERSION="$XIA_VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+
+      - name: Restore simulator libraries
+        id: simulator-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
+            UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
+            UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
+          key: xiavis-simulator-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('UpstreamPoki/native/launcher/**', 'UpstreamPoki/native/patches/**', 'UpstreamPoki/native/codex-voice/**', 'UpstreamPoki/desktop/**', 'UpstreamPoki/config/release-source.json', 'UpstreamPoki/deploy/cf-relay/worker.js') }}
+
       - name: Try launching xiavis on an iPhone Duo simulator
         id: duo-simulator
         continue-on-error: true
@@ -131,17 +153,15 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-      - name: Build unsigned Release app
-        run: |
-          xcodebuild -quiet build \
-            -project native/ios-app/PokiExternal.xcodeproj \
-            -scheme Poki -configuration Release \
-            -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/xia-senses-build" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
-            ARCHS=arm64 \
-            POKI_BUNDLE_ID="$XIA_BUNDLE_ID" POKI_APP_GROUP="$XIA_APP_GROUP" \
-            MARKETING_VERSION="$XIA_VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+      - name: Save simulator libraries
+        if: steps.duo-simulator.outputs.libraries == 'true' && steps.simulator-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
+            UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
+            UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
+          key: ${{ steps.simulator-cache.outputs.cache-primary-key }}
 
       - name: Validate and package unsigned IPA
         env:
