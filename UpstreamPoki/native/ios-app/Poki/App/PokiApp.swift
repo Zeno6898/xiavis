@@ -161,7 +161,7 @@ struct RootView: View {
     enum HomeRoute: Hashable { case today, chat, session(String), voice, setup }
 
     private enum FeatureRoute: Hashable, Identifiable {
-        case senses, memory, places, connection, sessionPreview(String)
+        case senses, memory, places, connection, sessionPreview(String), travelPlan(UUID)
         var id: Self { self }
     }
 
@@ -253,6 +253,8 @@ struct RootView: View {
             XiaTodayPlacesView(embedded: true)
         case .connection:
             SetupSettingsPage(path: path).settingsPage()
+        case .travelPlan(let id):
+            XiaTravelPlanDetail(id: id)
         case .sessionPreview(let id):
             SessionView(id: id,
                         back: { if !path.wrappedValue.isEmpty { path.wrappedValue.removeLast() } },
@@ -405,7 +407,11 @@ struct RootView: View {
                 ChatGPTSignIn { resumeVoiceAfterSignIn = true }
             }
             .onChange(of: PokiEntry.shared.pending, initial: true) { takeEntry() }
-            .onChange(of: scenePhase) { takeEntry() }
+            .onChange(of: XiavisTravelEntry.shared.pending, initial: true) { takeTravelEntry() }
+            .onChange(of: scenePhase) {
+                takeEntry()
+                takeTravelEntry()
+            }
     }
 
     private var profilePage: some View {
@@ -590,6 +596,17 @@ struct RootView: View {
         show(.chat)
         guard request == .talk, !chat.running, !model.voice.isOn else { return }
         if model.voice.canTalkLive { openLiveVoice() } else { MessageFieldAsk.shared.ask() }
+    }
+
+    private func takeTravelEntry() {
+        guard scenePhase == .active, let id = XiavisTravelEntry.shared.take() else { return }
+        detailsOpen = false
+        show(.today)
+        todayPath.append(FeatureRoute.places)
+        XiaTravelStore.shared.reloadIfNeeded()
+        if XiaTravelStore.shared.plans.contains(where: { $0.id == id }) {
+            todayPath.append(FeatureRoute.travelPlan(id))
+        }
     }
 
     /// The conversation `id` left the list. When it is the one in the chat, the chat stops its task and

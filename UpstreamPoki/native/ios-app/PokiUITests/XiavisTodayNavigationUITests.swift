@@ -11,7 +11,7 @@ final class XiavisTodayNavigationUITests: XCTestCase {
         XCTAssertTrue(today.waitForExistence(timeout: 20))
 
         open("senses", label: "感知", in: app)
-        XCTAssertTrue(app.navigationBars["Senses"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.navigationBars["感知"].waitForExistence(timeout: 10))
         back(in: app)
         XCTAssertTrue(today.waitForExistence(timeout: 10))
 

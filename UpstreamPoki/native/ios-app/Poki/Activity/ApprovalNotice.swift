@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import UserNotifications
 
 /// A time-sensitive notification that keeps an unanswered approval available after iOS collapses
@@ -59,15 +60,38 @@ enum ApprovalNotice {
     }
 }
 
+/// Keep a travel notice tap until an active scene can open the saved itinerary.
+@MainActor
+@Observable
+final class XiavisTravelEntry {
+    static let shared = XiavisTravelEntry()
+
+    private(set) var pending: UUID?
+
+    func open(_ planID: UUID) { pending = planID }
+
+    func take() -> UUID? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
 /// Answers from the notification's buttons go the same way as the Live Activity's (ApprovalIntentBridge).
 final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, @unchecked Sendable {
     static let shared = ApprovalNoticeDelegate()
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
-        let id = response.notification.request.content.userInfo["approval"] as? String
+        let userInfo = response.notification.request.content.userInfo
+        let id = userInfo["approval"] as? String
+        let travelPlan = (userInfo[XiaTodayLifecycle.travelPlanNotificationKey] as? String).flatMap(UUID.init(uuidString:))
         let action = response.actionIdentifier
         DispatchQueue.main.async {
+            if action == UNNotificationDefaultActionIdentifier, let travelPlan {
+                XiavisTravelEntry.shared.open(travelPlan)
+                completionHandler()
+                return
+            }
             guard let id, [ApprovalNotice.allow, ApprovalNotice.deny, ApprovalNotice.stopAsking].contains(action) else {
                 completionHandler()
                 return

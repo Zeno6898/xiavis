@@ -18,6 +18,7 @@ enum XiaTodayPlaceMode: String, Codable, Sendable {
 @Observable
 final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
     static let shared = XiaTodayLifecycle()
+    nonisolated static let travelPlanNotificationKey = "xiavis.travelPlanID"
     private static let regionPrefix = "xia.today.place."
     private static let noticePrefix = "xia.today.reminder."
     private static let travelNoticePrefix = "xia.travel.arrival."
@@ -347,6 +348,7 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
                         let content = UNMutableNotificationContent()
                         content.title = phase.notificationTitle
                         content.body = phase.notificationBody(at: .now)
+                        content.userInfo = [Self.travelPlanNotificationKey: id.uuidString]
                         content.sound = .default
                         let identifier = Self.travelNoticePrefix + id.uuidString + "." + phase.rawValue
                         try await notifications.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
