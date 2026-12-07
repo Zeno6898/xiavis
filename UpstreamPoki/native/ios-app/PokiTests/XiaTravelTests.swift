@@ -28,6 +28,39 @@ final class XiaTravelTests: XCTestCase {
         XCTAssertEqual(ticket.seat, "22A")
     }
 
+    func testReadsMixedSeparatorsWithoutStrippingTicketPunctuation() throws {
+        let rail = try XCTUnwrap(XiaTravelTicket.read(entry(
+            "已出票", "车次＝G321，检票口，A-01，楼层＝2层，站台：7，车厢＃05，座位·12F"
+        )))
+        XCTAssertEqual(rail.service, "G321")
+        XCTAssertEqual(rail.gate, "A-01")
+        XCTAssertEqual(rail.floor, "2层")
+        XCTAssertEqual(rail.platform, "7")
+        XCTAssertEqual(rail.coach, "05")
+        XCTAssertEqual(rail.seat, "12F")
+
+        let flight = try XCTUnwrap(XiaTravelTicket.read(entry(
+            "机票已确认", "航班，VN123，航站楼=T2，登机口：A/1，座位＃22A"
+        )))
+        XCTAssertEqual(flight.service, "VN123")
+        XCTAssertEqual(flight.gate, "A/1")
+        XCTAssertEqual(flight.terminal, "T2")
+        XCTAssertEqual(flight.seat, "22A")
+    }
+
+    func testDoesNotUseAmbiguousOrTruncatedGateWithNewSeparators() throws {
+        let conflicting = try XCTUnwrap(XiaTravelTicket.read(entry(
+            "出票成功", "车次＝G321，检票口，A-01，检票口＝3B"
+        )))
+        XCTAssertNil(conflicting.gate)
+
+        let compound = try XCTUnwrap(XiaTravelTicket.read(entry(
+            "出票成功", "车次＝G321，检票口，A-01/B-02"
+        )))
+        XCTAssertNil(compound.gate)
+        XCTAssertNil(XiaTravelTicket.read(entry("行程取消，已出票", "车次＝G321，检票口，A-01")))
+    }
+
     func testMatchesPlaceAndTimeAndOnlyOncePerPhase() throws {
         let departure = UUID()
         let destination = UUID()

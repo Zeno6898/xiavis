@@ -84,6 +84,51 @@ final class MemoryPagesTests: XCTestCase {
         XCTAssertEqual(store.page(wechat), latest)
     }
 
+    func testOwnerDraftRejectsChangedTextButCanSaveLockOnly() {
+        let store = SkillStore(url: nil)
+        store.writePage(app: wechat, text: "Original", by: "Poki")
+        let original = store.page(wechat)
+        store.writePage(app: wechat, text: "Updated", by: "Poki")
+
+        let updates = store.changes
+        store.onChange = { XCTFail("Rejected edits must not notify a change") }
+        XCTAssertFalse(store.savePageEdit(app: wechat, original: original, text: "Owner draft", locked: true))
+        XCTAssertEqual(store.changes, updates)
+        XCTAssertFalse(store.page(wechat)?.isLocked ?? true)
+        store.onChange = nil
+
+        XCTAssertTrue(store.savePageEdit(app: wechat, original: original, text: "Original", locked: true))
+        XCTAssertEqual(store.page(wechat)?.text, "Updated")
+        XCTAssertTrue(store.page(wechat)?.isLocked ?? false)
+    }
+
+    func testTextOnlyEditPreservesConcurrentLockAndRemainsUndoable() throws {
+        let store = SkillStore(url: nil)
+        store.writePage(app: wechat, text: "Original", by: "Poki")
+        let original = store.page(wechat)
+        store.setPageLocked(wechat, true)
+        let lockedPage = store.page(wechat)
+
+        XCTAssertTrue(store.savePageEdit(app: wechat, original: original, text: "Owner edit", locked: false))
+        let change = try XCTUnwrap(store.changes.first)
+        XCTAssertEqual(change.page, store.page(wechat))
+        XCTAssertTrue(store.page(wechat)?.isLocked ?? false)
+        XCTAssertTrue(store.undo(change.id))
+        XCTAssertEqual(store.page(wechat), lockedPage)
+    }
+
+    func testDraftCannotReviveDeletedPageOrLockNewPage() {
+        let store = SkillStore(url: nil)
+        store.writePage(app: wechat, text: "Original", by: "Poki")
+        let original = store.page(wechat)
+        XCTAssertFalse(store.savePageEdit(app: wechat, original: nil, text: "", locked: true))
+        XCTAssertFalse(store.page(wechat)?.isLocked ?? true)
+
+        store.writePage(app: wechat, text: "", by: "Poki")
+        XCTAssertFalse(store.savePageEdit(app: wechat, original: original, text: "Original", locked: true))
+        XCTAssertNil(store.page(wechat))
+    }
+
     func testNotesFromBeforePagesBecomeTheLinesOfTheirAppsPages() throws {
         let old = """
         {"schema":"poki.agent-backup/2","skills":[],"runs":[],"notes":[

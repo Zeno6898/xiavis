@@ -18,3 +18,9 @@ Swift 和 Rust 文件中保留既有命名以便对比上游。按 [Poki 品牌�
 
 - [Beayy](https://github.com/hengfengliya/beayy/tree/e4a3642f166a48a3b7aaf6c03088fecf842a9129) 的 `ios/Phone/Places.swift` 和 `ios/Shared/Visit.swift` 提供命名地点、到访和停留关联思路。xiavis的定位和提醒代码自行实现。 [MIT 许可证](https://github.com/hengfengliya/beayy/blob/e4a3642f166a48a3b7aaf6c03088fecf842a9129/LICENSE)
 - 通知动作按 iOS 27 的通知自动化接口实现，参考了 Apple、即见、NotiKeep 的行为描述。 [Apple 指南](https://support.apple.com/en-us/guide/shortcuts/apd932ff833f/10.0/ios/27) · [即见](https://near.mingxi.io/zh-hans/guide/ios27/walkthrough/) · [NotiKeep](https://notikeep.app/en/ios-27-notification-automation/)
+
+### Poki 0.5.3 定向移植
+
+- [本地 TCP 探测](https://github.com/JosssphZhou/poki/commit/01fd76e69e861cd2d17b26c6ea61961a09aca9f9)。后台探测在连通时返回，手动诊断仍可读首包。测试使用静默本机端口。
+- [记忆并发保存](https://github.com/JosssphZhou/poki/pull/814)。保留打开编辑页时的内容和锁定快照，提交时检测相同字段的并发更改。
+- [合并文字标签的分隔符处理](https://github.com/JosssphZhou/poki/blob/app-0.5.3/native/ios/PokiCore/Sources/PokiCore/Routines.swift#L1558-L1598)。xiavis 在票据字段解析中采用同样思路，保留值里的标点和冲突检查。

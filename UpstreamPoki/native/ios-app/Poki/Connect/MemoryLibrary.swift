@@ -183,6 +183,18 @@ final class MemoryLibrary {
     func pageSummary(_ app: String?) -> String? { store?.page(app)?.summary }
     func pageLocked(_ app: String?) -> Bool { store?.page(app)?.isLocked == true }
 
+    func pageForEditing(_ app: String?) -> StoredMemoryPage? { store?.page(app) }
+
+    func savePageEdit(_ app: String?, original: StoredMemoryPage?, text: String, locked: Bool) -> Bool {
+        guard let store else {
+            writePage(app, text: text, locked: locked)
+            return true
+        }
+        let saved = store.savePageEdit(app: app, original: original, text: text, locked: locked)
+        reload()
+        return saved
+    }
+
     /// The owner's write of a whole page: a line already there keeps its id and where it came from,
     /// a new one is the owner's and locked; a line left out is forgotten. `locked` locks the page whole.
     func writePage(_ app: String?, text: String, locked: Bool) {
@@ -452,7 +464,7 @@ final class MemoryLibrary {
 // MARK: Sample
 
 extension MemoryLibrary {
-    /// The design's "used for a week" library (17 items) with its Recent Updates, for screenshots and for
+    /// The design's "合成测试样例 1" library (17 items) with its Recent Updates, for screenshots and for
     /// trying the page before the store keeps app tags, locks, habits and changes.
     private func loadSample() {
         let now = Date()
@@ -468,51 +480,51 @@ extension MemoryLibrary {
         func skill(_ id: String, _ name: String, _ about: String, app: String?, _ steps: Int, _ ok: Int, _ runs: Int, _ seconds: Int, _ date: Date,
                    stale: Bool = false, stop: String? = nil, params: [String] = []) -> MemoryItem {
             MemoryItem(id: id, kind: .skill, text: name, detail: about, app: app, source: .task, updated: date, steps: steps, ok: ok, runs: runs,
-                       lastMs: seconds * 1000, stale: stale, stop: stop, params: params, savedBy: "Poki")
+                       lastMs: seconds * 1000, stale: stale, stop: stop, params: params, savedBy: "合成测试样例 2")
         }
         let starbucks = "com.starbucks.mystarbucks", meituan = "com.meituan.itakeaway", netease = "com.netease.cloudmusic"
         let didi = "com.xiaojukeji.didi", wechat = "com.tencent.xin"
-        let lunch = memory("m-lunch", "午饭常点袁记云饺，鲜肉玉米口味", .dream, day(0, 2, 10), app: meituan, heard: day(1, 12, 6))
-        let coffee = memory("m-coffee", "咖啡要冰美式，少冰", .chat, day(0, 14, 2), app: starbucks, heard: day(0, 14, 2))
-        let music = memory("m-music", "听歌一般用网易云音乐", .dream, day(0, 2, 10), heard: day(1, 22, 31))
-        let lunchHabit = MemoryItem(id: "h-lunch", kind: .habit, text: "点午饭", detail: "工作日中午 12 点前后", app: meituan, source: .dream,
-                                    updated: day(0, 2, 10), reason: "5 个工作日里有 4 天在 12 点前后下单",
+        let lunch = memory("m-lunch", "合成测试样例 3", .dream, day(0, 2, 10), app: meituan, heard: day(1, 12, 6))
+        let coffee = memory("m-coffee", "合成测试样例 4", .chat, day(0, 14, 2), app: starbucks, heard: day(0, 14, 2))
+        let music = memory("m-music", "合成测试样例 5", .dream, day(0, 2, 10), heard: day(1, 22, 31))
+        let lunchHabit = MemoryItem(id: "h-lunch", kind: .habit, text: "合成测试样例 6", detail: "合成测试样例 7", app: meituan, source: .dream,
+                                    updated: day(0, 2, 10), reason: "合成测试样例 8",
                                     linkedSkill: "点常点的那家", linkedMemory: lunch.text)
-        let lunchSkill = skill("s-lunch", "点常点的那家", "打开店铺，选上次的套餐，停在付款前", app: meituan, 8, 3, 3, 41, day(1, 12, 21), params: ["店名"])
+        let lunchSkill = skill("s-lunch", "合成测试样例 9", "合成测试样例 10", app: meituan, 8, 3, 3, 41, day(1, 12, 21), params: ["合成测试样例 11"])
         items = [
             music,
-            memory("m-pdd", "别用拼多多买东西", .said, day(2, 20, 48)),
-            memory("m-cilantro", "不吃香菜", .chat, day(3, 12, 30), heard: day(3, 12, 30)),
-            memory("m-office", "公司在徐汇滨江西岸智塔", .chat, day(4, 9, 15), heard: day(4, 9, 15)),
-            memory("m-mama", "妈妈在通讯录里叫「Mama」", .wrote, day(6, 21, 40)),
+            memory("m-pdd", "合成测试样例 12", .said, day(2, 20, 48)),
+            memory("m-cilantro", "合成测试样例 13", .chat, day(3, 12, 30), heard: day(3, 12, 30)),
+            memory("m-office", "合成测试样例 14", .chat, day(4, 9, 15), heard: day(4, 9, 15)),
+            memory("m-mama", "合成测试样例 15", .wrote, day(6, 21, 40)),
             coffee,
-            skill("s-coffee", "下单到付款前", "选门店和饮品，停在付款页", app: starbucks, 6, 2, 2, 28, day(0, 14, 1), params: ["饮品"]),
+            skill("s-coffee", "合成测试样例 16", "合成测试样例 17", app: starbucks, 6, 2, 2, 28, day(0, 14, 1), params: ["合成测试样例 18"]),
             lunch,
-            memory("m-front", "外卖送到公司前台", .chat, day(4, 12, 5), app: meituan, heard: day(4, 12, 5)),
+            memory("m-front", "合成测试样例 19", .chat, day(4, 12, 5), app: meituan, heard: day(4, 12, 5)),
             lunchHabit,
             lunchSkill,
-            skill("s-order", "查订单到哪了", "打开最近一单，读出骑手位置和预计时间", app: meituan, 4, 2, 2, 12, day(3, 12, 40)),
-            MemoryItem(id: "h-bed", kind: .habit, text: "睡前听歌", detail: "每天晚上 10 点半左右", app: netease, source: .dream, updated: day(0, 2, 10),
-                       reason: "过去 7 天里有 5 天在这个时间打开", linkedSkill: "播放某位歌手"),
-            skill("s-singer", "播放某位歌手", "搜索歌手，播放热门歌曲", app: netease, 3, 5, 5, 11, day(2, 22, 31), params: ["歌手"]),
-            memory("m-ride", "打车只叫快车，不拼车", .card, day(2, 21, 5), app: didi),
-            skill("s-message", "给某人发消息", "在聊天列表里找到联系人，输入并发送", app: wechat, 5, 3, 6, 19, day(5, 19, 2), stale: true,
-                  stop: "第 4 步：找不到「发送」按钮", params: ["联系人", "内容"]),
+            skill("s-order", "合成测试样例 20", "合成测试样例 21", app: meituan, 4, 2, 2, 12, day(3, 12, 40)),
+            MemoryItem(id: "h-bed", kind: .habit, text: "合成测试样例 22", detail: "合成测试样例 23", app: netease, source: .dream, updated: day(0, 2, 10),
+                       reason: "合成测试样例 24", linkedSkill: "播放某位歌手"),
+            skill("s-singer", "合成测试样例 25", "合成测试样例 26", app: netease, 3, 5, 5, 11, day(2, 22, 31), params: ["合成测试样例 27"]),
+            memory("m-ride", "合成测试样例 28", .card, day(2, 21, 5), app: didi),
+            skill("s-message", "合成测试样例 29", "合成测试样例 30", app: wechat, 5, 3, 6, 19, day(5, 19, 2), stale: true,
+                  stop: "合成测试样例 31", params: ["合成测试样例 32", "合成测试样例 33"]),
         ]
-        let forward = skill("s-forward", "转发文章给自己", "", app: wechat, 4, 1, 1, 9, day(1, 19, 40))
+        let forward = skill("s-forward", "合成测试样例 34", "", app: wechat, 4, 1, 1, 9, day(1, 19, 40))
         func change(_ id: String, _ at: Date, _ action: MemoryChange.Action, _ actor: MemoryChange.Actor, _ item: MemoryItem, previous: String? = nil) -> MemoryChange {
             MemoryChange(id: id, at: at, action: action, actor: actor, item: item, previous: previous)
         }
         changes = [
             change("c-coffee", day(0, 14, 2), .added, .poki, coffee),
             change("c-music", day(0, 2, 10), .added, .dream, music),
-            change("c-lunch", day(0, 2, 10), .edited, .dream, lunch, previous: "午饭常点老乡鸡"),
+            change("c-lunch", day(0, 2, 10), .edited, .dream, lunch, previous: "合成测试样例 35"),
             change("c-habit", day(0, 2, 10), .added, .dream, lunchHabit),
             change("c-forward", day(1, 19, 40), .forgot, .owner, forward),
             change("c-skill", day(1, 12, 21), .added, .poki, lunchSkill),
-            change("c-temple", day(1, 2, 10), .forgot, .dream, memory("m-temple", "周末常去龙华寺", .dream, day(1, 2, 10))),
-            change("c-ride", day(2, 21, 5), .edited, .owner, memory("m-ride", "打车只叫快车，不拼车", .card, day(2, 21, 5), app: didi), previous: "打车常选快车"),
-            change("c-pdd", day(2, 20, 48), .added, .owner, memory("m-pdd", "别用拼多多买东西", .said, day(2, 20, 48))),
+            change("c-temple", day(1, 2, 10), .forgot, .dream, memory("m-temple", "合成测试样例 36", .dream, day(1, 2, 10))),
+            change("c-ride", day(2, 21, 5), .edited, .owner, memory("m-ride", "合成测试样例 37", .card, day(2, 21, 5), app: didi), previous: "合成测试样例 38"),
+            change("c-pdd", day(2, 20, 48), .added, .owner, memory("m-pdd", "合成测试样例 39", .said, day(2, 20, 48))),
         ]
         unread = true
     }

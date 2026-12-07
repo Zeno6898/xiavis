@@ -1,4 +1,6 @@
+import PokiCore
 import SwiftUI
+import UIKit
 
 // The Memory page's pieces, after the design "Poki 记忆页设计稿" (Paper, page 第二轮定稿, the
 // generator's ui.mjs): an item's row, what opens under it, the editor, a Recent Updates line, the toast
@@ -525,11 +527,33 @@ struct MemoryPageEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
     @State private var locked = false
+    @State private var original: StoredMemoryPage?
+    @State private var loaded = false
+    @State private var conflict = false
+    @State private var copiedDraft = false
     @FocusState private var focused: Bool
 
     var body: some View {
         NavigationStack {
             Form {
+                if conflict {
+                    Section {
+                        Label("记忆页面已更新", systemImage: "exclamationmark.circle")
+                        Text("草稿仍保留在编辑框。可以先复制，再载入最新版。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                        Button(copiedDraft ? "再次复制草稿" : "复制草稿") {
+                            UIPasteboard.general.string = text
+                            copiedDraft = true
+                        }
+                        .accessibilityIdentifier("memory.pageEditor.copyDraft")
+                        Button("舍弃草稿并载入最新版", role: .destructive) {
+                            loadCurrentPage()
+                        }
+                        .accessibilityIdentifier("memory.pageEditor.reload")
+                    }
+                    .accessibilityIdentifier("memory.pageEditor.conflict")
+                }
                 Section {
                     TextField("One thing to remember on each line", text: $text, axis: .vertical)
                         .lineLimit(6...30)
@@ -560,19 +584,33 @@ struct MemoryPageEditor: View {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Save") {
-                        library.writePage(app, text: text, locked: locked)
-                        dismiss()
+                        if library.savePageEdit(app, original: original, text: text, locked: locked) {
+                            dismiss()
+                        } else {
+                            conflict = true
+                        }
                     }
                     .fontWeight(.semibold)
+                    .disabled(!loaded)
                     .accessibilityIdentifier("memory.pageEditor.save")
                 }
             }
         }
         .onAppear {
-            text = library.pageLines(app).map(\.text).joined(separator: "\n")
-            locked = library.pageLocked(app)
+            guard !loaded else { return }
+            loadCurrentPage()
+            loaded = true
             focused = true
         }
+    }
+
+    private func loadCurrentPage() {
+        let current = library.pageForEditing(app)
+        original = current
+        text = current?.text ?? (library.isSample ? library.pageLines(app).map(\.text).joined(separator: "\n") : "")
+        locked = current?.isLocked ?? false
+        conflict = false
+        copiedDraft = false
     }
 }
 

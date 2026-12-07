@@ -30,19 +30,19 @@ struct XiaTravelTicket: Codable, Equatable, Identifiable, Sendable {
             return nil
         }
 
-        let flight = field(#"(?:航班(?:号码|号)?|flight(?: number)?|chuyến bay)\s*[:：#]?\s*((?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4})(?![A-Z0-9])"#, in: body)
-        let rail = field(#"(?:车次|列车|train(?: number)?|mã tàu)\s*[:：#]?\s*([A-Z]{0,2}\d{1,5})(?![A-Z0-9])"#, in: body)
+        let flight = field(#"(?:航班(?:号码|号)?|flight(?: number)?|chuyến bay)\#(fieldSeparator)((?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4})(?![A-Z0-9])"#, in: body)
+        let rail = field(#"(?:车次|列车|train(?: number)?|mã tàu)\#(fieldSeparator)([A-Z]{0,2}\d{1,5})(?![A-Z0-9])"#, in: body)
         let railFromNumber = matches(#"铁路|高铁|动车|检票口|12306"#, in: body)
             ? field(#"(?<![A-Z0-9])([GDCKTZ]\d{1,5})(?![A-Z0-9])"#, in: body) : nil
         guard flight == nil || (rail == nil && railFromNumber == nil),
               let service = flight ?? rail ?? railFromNumber else { return nil }
         let kind: Kind = flight == nil ? .rail : .flight
-        let gate = field(#"(?:检票口|登机口|gate|cửa ra máy bay)\s*[:：#]?\s*([A-Z0-9]{1,7}(?:[-/][A-Z0-9]{1,7})?)(?![A-Z0-9])"#, in: body)
-        let floor = field(#"(?:楼层|所在楼层|floor|tầng)\s*[:：#]?\s*((?:B|F|L)?\d{1,2}(?:F|楼|层)?)(?![A-Z0-9])"#, in: body)
-        let terminal = field(#"(?:航站楼|terminal|nhà ga)\s*[:：#]?\s*(T?\d{1,3})(?![A-Z0-9])"#, in: body)
-        let platform = field(#"(?:站台(?:号)?|月台|platform)\s*[:：#]?\s*([A-Z]?\d{1,3}[A-Z]?)(?![A-Z0-9])"#, in: body)
-        let coach = field(#"(?:车厢(?:号)?|coach|toa)\s*[:：#]?\s*(\d{1,3})(?![A-Z0-9])"#, in: body)
-        let seat = field(#"(?:座位(?:号)?|座号|seat|ghế)\s*[:：#]?\s*(\d{1,3}[A-Z]{0,2})(?![A-Z0-9])"#, in: body)
+        let gate = field(#"(?:检票口|登机口|gate|cửa ra máy bay)\#(fieldSeparator)([A-Z0-9]{1,7}(?:[-/][A-Z0-9]{1,7})?)(?![A-Z0-9/-])"#, in: body)
+        let floor = field(#"(?:楼层|所在楼层|floor|tầng)\#(fieldSeparator)((?:B|F|L)?\d{1,2}(?:F|楼|层)?)(?![A-Z0-9])"#, in: body)
+        let terminal = field(#"(?:航站楼|terminal|nhà ga)\#(fieldSeparator)(T?\d{1,3})(?![A-Z0-9])"#, in: body)
+        let platform = field(#"(?:站台(?:号)?|月台|platform)\#(fieldSeparator)([A-Z]?\d{1,3}[A-Z]?)(?![A-Z0-9])"#, in: body)
+        let coach = field(#"(?:车厢(?:号)?|coach|toa)\#(fieldSeparator)(\d{1,3})(?![A-Z0-9])"#, in: body)
+        let seat = field(#"(?:座位(?:号)?|座号|seat|ghế)\#(fieldSeparator)(\d{1,3}[A-Z]{0,2})(?![A-Z0-9])"#, in: body)
         return Self(id: entry.id, capturedAt: entry.at, app: entry.app, source: entry.source,
                     kind: kind, service: service, gate: gate, floor: floor, terminal: terminal,
                     platform: platform, coach: coach, seat: seat)
@@ -56,6 +56,10 @@ struct XiaTravelTicket: Codable, Equatable, Identifiable, Sendable {
         default: false
         }
     }
+
+    // Tolerate the separators screen readers and notifications insert between a label and its value.
+    // Apply them only at that boundary so punctuation inside the captured ticket field survives.
+    private static let fieldSeparator = #"\s*[:：,，=＝·#＃]?\s*"#
 
     private static func matches(_ pattern: String, in text: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil

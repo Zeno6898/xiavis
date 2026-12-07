@@ -50,7 +50,7 @@ xcodebuild -quiet build \
 app="$build_dir/Build/Products/Debug-iphonesimulator/Poki.app"
 xcrun simctl install "$device" "$app"
 xcrun simctl launch --terminate-running-process "$device" "$XIA_BUNDLE_ID"
-xcrun simctl io "$device" screenshot "$RUNNER_TEMP/xiavis-duo.png"
+xcrun simctl io "$device" screenshot --display=1 "$RUNNER_TEMP/xiavis-duo.png"
 xcrun simctl spawn "$device" launchctl list | grep -F -- "$XIA_BUNDLE_ID" >/dev/null
 printf 'screen=true\n' >> "$GITHUB_OUTPUT"
 
@@ -59,7 +59,7 @@ xcodebuild -quiet test \
   -project native/ios-app/PokiExternal.xcodeproj -scheme Poki -configuration Debug \
   -destination "id=$device" -derivedDataPath "$build_dir" \
   -parallel-testing-enabled NO \
-  -only-testing:PokiTests/XiaTravelTests \
+  -only-testing:PokiTests/ProbeTests -only-testing:PokiTests/LoopbackMonitorTests -only-testing:PokiTests/XiaTravelTests \
   -only-testing:PokiUITests/XiavisTodayNavigationUITests \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \

@@ -33,8 +33,9 @@ struct ProbeResult: Identifiable {
     var milliseconds: Int = 0
 }
 
-/// Connects with Network.framework, waits up to `timeout` for ready, then for the first bytes.
-func probe(label: String, host: String, port: UInt16 = 49152, timeout: TimeInterval = 3) async -> ProbeResult {
+/// Checks TCP reachability. Diagnostics can also request the first bytes for display.
+func probe(label: String, host: String, port: UInt16 = 49152, timeout: TimeInterval = 3,
+           readFirstBytes: Bool = false) async -> ProbeResult {
     var result = ProbeResult(label: label, target: "\(host):\(port)")
     let started = Date()
     let parameters = NWParameters.tcp
@@ -59,7 +60,7 @@ func probe(label: String, host: String, port: UInt16 = 49152, timeout: TimeInter
     }
     result.outcome = outcome.0
     result.detail = outcome.1
-    if outcome.0 == "connected" {
+    if readFirstBytes && outcome.0 == "connected" {
         result.firstBytes = await withCheckedContinuation { continuation in
             var done = false
             let finish = { (text: String) in queue.async { if !done { done = true; continuation.resume(returning: text) } } }
@@ -101,8 +102,8 @@ func runChecks() async -> [ProbeResult] {
     let wifi4 = addresses.first { $0.interface == "en0" && $0.family == AF_INET }
     let link6 = addresses.first { $0.interface == "en0" && $0.family == AF_INET6 && $0.address.lowercased().hasPrefix("fe80") }
     var results: [ProbeResult] = []
-    results.append(await probe(label: "Reflected lockdown (10.7.0.1)", host: "10.7.0.1", port: 62078))
-    results.append(await probe(label: "Reflected RemotePairing (10.7.0.1)", host: "10.7.0.1", port: 49152))
+    results.append(await probe(label: "Reflected lockdown (10.7.0.1)", host: "10.7.0.1", port: 62078, readFirstBytes: true))
+    results.append(await probe(label: "Reflected RemotePairing (10.7.0.1)", host: "10.7.0.1", port: 49152, readFirstBytes: true))
     // iOS moves the remote pairing service off 49152 and names the port only in Bonjour: what it
     // lists, the port Poki uses now, and whether each other listed port answers here.
     let listed = await RemotePairingBrowser.ports()
@@ -111,20 +112,20 @@ func runChecks() async -> [ProbeResult] {
                                outcome: listed.ports.isEmpty ? "none" : listed.ports.map(String.init).joined(separator: ", "),
                                detail: (listed.problem.map { "\($0). " } ?? "") + "Poki uses port \(inUse). Other iPhones on this network are listed too."))
     for port in listed.ports where port != 49152 {
-        results.append(await probe(label: "Reflected RemotePairing, Bonjour port (10.7.0.1)", host: "10.7.0.1", port: port))
+        results.append(await probe(label: "Reflected RemotePairing, Bonjour port (10.7.0.1)", host: "10.7.0.1", port: port, readFirstBytes: true))
     }
     // The tunnel's second connection goes to a port the phone picks, and reflect matches the address
     // on any port: on a port nothing listens on, refused means reachable, a timeout means not.
     let arbitrary = UInt16.random(in: 50000...59999)
-    var random = await probe(label: "Reflected arbitrary port (10.7.0.1)", host: "10.7.0.1", port: arbitrary)
+    var random = await probe(label: "Reflected arbitrary port (10.7.0.1)", host: "10.7.0.1", port: arbitrary, readFirstBytes: true)
     if random.outcome == "refused" { random.detail = "refused: the reflection reaches the phone on any port. " + random.detail }
     results.append(random)
-    if let wifi4 { results.append(await probe(label: "Wi-Fi IPv4 (en0)", host: wifi4.address)) }
+    if let wifi4 { results.append(await probe(label: "Wi-Fi IPv4 (en0)", host: wifi4.address, readFirstBytes: true)) }
     else { results.append(ProbeResult(label: "Wi-Fi IPv4 (en0)", target: "-", outcome: "no address", detail: "en0 has no IPv4 address: is Wi-Fi on?")) }
-    results.append(await probe(label: "Loopback", host: "127.0.0.1"))
+    results.append(await probe(label: "Loopback", host: "127.0.0.1", readFirstBytes: true))
     if let link6 {
         let host = link6.address.contains("%") ? link6.address : "\(link6.address)%en0"
-        results.append(await probe(label: "Link-local IPv6 (en0)", host: host))
+        results.append(await probe(label: "Link-local IPv6 (en0)", host: host, readFirstBytes: true))
     } else { results.append(ProbeResult(label: "Link-local IPv6 (en0)", target: "-", outcome: "no address", detail: "en0 has no fe80:: address")) }
     return results
 }
