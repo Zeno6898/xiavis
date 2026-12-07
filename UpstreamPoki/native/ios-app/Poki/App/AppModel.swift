@@ -59,7 +59,6 @@ final class AppModel {
             background = UIApplication.shared.beginBackgroundTask(withName: "Poki Loopback Shortcut") {
                 Task { @MainActor in end() }
             }
-            LoopbackShortcut.shared.listen(true, model: self)
             UIApplication.shared.open(LoopbackShortcut.recoveryRun)
             return end
         },
