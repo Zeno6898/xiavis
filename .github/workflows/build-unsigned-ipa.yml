@@ -1,4 +1,4 @@
-name: Build unsigned iOS IPA
+name: Build XiaMingEr Senses unsigned IPA
 
 on:
   workflow_dispatch:
@@ -10,81 +10,177 @@ jobs:
   build:
     if: ${{ github.event.repository.private == true }}
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 90
+    env:
+      XIA_VERSION: 0.2.0
+      XIA_BUNDLE_ID: local.xiaminger.ios
+      XIA_APP_GROUP: group.local.xiaminger.ios
     defaults:
       run:
         shell: bash
+        working-directory: UpstreamPoki
     steps:
       - name: Check repository visibility
+        working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          visibility="$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility')"
-          if [[ "$visibility" != private ]]; then
-            echo '::error::This workflow requires a private repository.'
-            exit 1
-          fi
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility')" = private
 
       - name: Check out source
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
 
+      - name: Select the Duo SDK and Metal toolchain
+        id: toolchain
+        run: |
+          xcode="$(find /Applications -maxdepth 1 -name 'Xcode_*.app' | grep -vi beta | sort -V | tail -1)"
+          test -d "$xcode/Contents/Developer"
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          if [[ ! "$sdk" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]] ||
+             (( 10#${BASH_REMATCH[1]} < 27 || (10#${BASH_REMATCH[1]} == 27 && 10#${BASH_REMATCH[2]} < 1) )); then
+            echo '::error::iPhone Duo requires the iPhoneOS 27.1 SDK or newer.'
+            exit 1
+          fi
+          printf 'iPhoneOS SDK %s\n' "$sdk"
+          printf 'sdk=%s\n' "$sdk" >> "$GITHUB_OUTPUT"
+          has_metal() {
+            local output
+            output="$(xcrun metal --version 2>&1 || true)"
+            case "$output" in
+              *'missing Metal Toolchain'*|*'unable to find utility'*) return 1 ;;
+            esac
+          }
+          if ! has_metal; then
+            xcodebuild -downloadComponent MetalToolchain
+            has_metal
+          fi
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup target add --toolchain stable aarch64-apple-ios
+          printf 'rust=%s\n' "$(rustc +stable --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache device launcher library
+        id: launcher
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: UpstreamPoki/native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
+          key: xia-launcher-ios-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('UpstreamPoki/native/launcher/**', 'UpstreamPoki/native/patches/**', 'UpstreamPoki/desktop/**', 'UpstreamPoki/config/release-source.json', 'UpstreamPoki/deploy/cf-relay/worker.js') }}
+
+      - name: Build device launcher library
+        if: steps.launcher.outputs.cache-hit != 'true'
+        run: |
+          native/launcher/fetch-idevice.sh
+          cargo +stable build --release --locked --target aarch64-apple-ios --manifest-path native/launcher/Cargo.toml
+          test -s native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
+
+      - name: Save device launcher library
+        if: steps.launcher.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: UpstreamPoki/native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
+          key: ${{ steps.launcher.outputs.cache-primary-key }}
+
+      - name: Cache device voice library
+        id: voice
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
+            UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a.sha256
+          key: xia-codex-voice-ios-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('UpstreamPoki/native/codex-voice/**') }}
+
+      - name: Build device voice library
+        if: steps.voice.outputs.cache-hit != 'true'
+        run: native/codex-voice/build.sh build aarch64-apple-ios
+
+      - name: Save device voice library
+        if: steps.voice.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
+            UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a.sha256
+          key: ${{ steps.voice.outputs.cache-primary-key }}
+
+      - name: Generate the external connection project
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          native/ios-app/scripts/make-assets.sh
+          xcodegen generate --spec native/ios-app/project-external.yml
+
       - name: Build unsigned Release app
         run: |
-          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
-          if [[ ! "$sdk_version" =~ ^([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
-            echo '::error::Could not determine the iPhoneOS SDK version.'
-            exit 1
-          fi
-          sdk_major="${BASH_REMATCH[1]}"
-          sdk_minor="${BASH_REMATCH[2]}"
-          if (( 10#$sdk_major < 27 || (10#$sdk_major == 27 && 10#$sdk_minor < 1) )); then
-            echo '::error::iPhone Duo requires the iPhoneOS 27.1 SDK or newer for full-screen layout.'
-            exit 1
-          fi
-          xcodebuild -version
-          printf 'iPhoneOS SDK %s\n' "$sdk_version"
-          xcodebuild \
-            -project XiaMingEr.xcodeproj \
-            -scheme XiaMingEr \
-            -configuration Release \
-            -sdk "iphoneos$sdk_version" \
+          xcodebuild build \
+            -project native/ios-app/PokiExternal.xcodeproj \
+            -scheme Poki -configuration Release \
             -destination 'generic/platform=iOS' \
-            -derivedDataPath "$RUNNER_TEMP/XiaMingEr-build" \
+            -derivedDataPath "$RUNNER_TEMP/xia-senses-build" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY='' \
-            build
+            ARCHS=arm64 \
+            POKI_BUNDLE_ID="$XIA_BUNDLE_ID" POKI_APP_GROUP="$XIA_APP_GROUP" \
+            MARKETING_VERSION="$XIA_VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
 
-      - name: Package and checksum IPA
+      - name: Validate and package unsigned IPA
+        env:
+          XIA_IOS_SDK: ${{ steps.toolchain.outputs.sdk }}
         run: |
-          app="$RUNNER_TEMP/XiaMingEr-build/Build/Products/Release-iphoneos/XiaMingEr.app"
-          staging="$RUNNER_TEMP/XiaMingEr-package"
-          artifacts="$RUNNER_TEMP/XiaMingEr-artifacts"
-          info="$app/Info.plist"
-          bundle_id="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$info")"
-          executable="$(/usr/bin/plutil -extract CFBundleExecutable raw -o - "$info")"
-          if [[ "$bundle_id" != local.xiaminger.ios || ! -f "$app/$executable" ]]; then
-            echo '::error::The build is missing the expected XiaMingEr app bundle.'
-            exit 1
-          fi
-          if [[ -e "$app/embedded.mobileprovision" || -e "$app/_CodeSignature" ]]; then
-            echo '::error::The build contains signing or provisioning files.'
-            exit 1
-          fi
+          app="$RUNNER_TEMP/xia-senses-build/Build/Products/Release-iphoneos/Poki.app"
+          staging="$RUNNER_TEMP/xia-senses-package"
+          artifacts="$RUNNER_TEMP/xia-senses-artifacts"
+          python3 - "$app" <<'PY'
+          import os
+          import pathlib
+          import plistlib
+          import sys
+
+          app = pathlib.Path(sys.argv[1])
+          extensions = sorted((app / "PlugIns").glob("*.appex"))
+          if [extension.name for extension in extensions] != ["PokiWidgets.appex"]:
+              raise SystemExit("The external build must contain only the WidgetKit extension.")
+
+          bundle_id = os.environ["XIA_BUNDLE_ID"]
+          for bundle, identifier in ((app, bundle_id), (extensions[0], bundle_id + ".widgets")):
+              with (bundle / "Info.plist").open("rb") as source:
+                  info = plistlib.load(source)
+              if info["CFBundleIdentifier"] != identifier or info["PokiAppGroup"] != os.environ["XIA_APP_GROUP"]:
+                  raise SystemExit(f"Unexpected app or group identity in {bundle.name}.")
+              if info["CFBundleShortVersionString"] != os.environ["XIA_VERSION"]:
+                  raise SystemExit(f"Unexpected version in {bundle.name}.")
+              if info["CFBundleVersion"] != os.environ["GITHUB_RUN_NUMBER"]:
+                  raise SystemExit(f"Unexpected build number in {bundle.name}.")
+              if not (bundle / info["CFBundleExecutable"]).is_file():
+                  raise SystemExit(f"Missing executable in {bundle.name}.")
+              if (bundle / "embedded.mobileprovision").exists() or (bundle / "_CodeSignature").exists():
+                  raise SystemExit(f"Unexpected signing material in {bundle.name}.")
+
+          with (app / "Info.plist").open("rb") as source:
+              info = plistlib.load(source)
+          if info["CFBundleDisplayName"] != "待办":
+              raise SystemExit("Unexpected display name.")
+          schemes = {scheme for item in info.get("CFBundleURLTypes", []) for scheme in item.get("CFBundleURLSchemes", [])}
+          if schemes != {"xiaminger"}:
+              raise SystemExit(f"Unexpected URL schemes: {schemes}.")
+          PY
           mkdir -p "$staging/Payload" "$artifacts"
           /usr/bin/ditto "$app" "$staging/Payload/XiaMingEr.app"
           /usr/bin/ditto -c -k --norsrc --keepParent "$staging/Payload" "$artifacts/XiaMingEr-unsigned.ipa"
           cd "$artifacts"
           /usr/bin/shasum -a 256 XiaMingEr-unsigned.ipa > XiaMingEr-unsigned.ipa.sha256
           /usr/bin/shasum -a 256 -c XiaMingEr-unsigned.ipa.sha256
+          printf 'Source commit %s\niPhoneOS SDK %s\nVersion %s (%s)\n' \
+            "$GITHUB_SHA" "$XIA_IOS_SDK" "$XIA_VERSION" "$GITHUB_RUN_NUMBER" > BUILD.txt
+          xcodebuild -version >> BUILD.txt
+          cp "$GITHUB_WORKSPACE/UpstreamPoki/native/ios-app/PokiExternal.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" SwiftPackages.resolved
 
       - name: Upload private workflow artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: XiaMingEr-unsigned-iOS
-          path: |
-            ${{ runner.temp }}/XiaMingEr-artifacts/XiaMingEr-unsigned.ipa
-            ${{ runner.temp }}/XiaMingEr-artifacts/XiaMingEr-unsigned.ipa.sha256
+          name: XiaMingEr-Senses-unsigned-iOS
+          path: ${{ runner.temp }}/xia-senses-artifacts/
           if-no-files-found: error
           compression-level: 0
           retention-days: 3

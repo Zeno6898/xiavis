@@ -8,3 +8,6 @@ xcuserdata/
 *.xcarchive
 *.mobileprovision
 *.p12
+UpstreamPoki/.deps/
+UpstreamPoki/build/
+UpstreamPoki/native/launcher/target/

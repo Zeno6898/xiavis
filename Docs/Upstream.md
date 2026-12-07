@@ -1,12 +1,20 @@
 # 上游版本与许可证
 
-| 上游 | 核对版本 | 许可证 | 本仓库参考范围 |
-| --- | --- | --- | --- |
-| [Poki 固定版本](https://github.com/JosssphZhou/poki/tree/e76bb234fb63b1cc18f78b2376f5a66e5a7a562a) | `e76bb234fb63b1cc18f78b2376f5a66e5a7a562a` | [AGPL-3.0](https://github.com/JosssphZhou/poki/blob/e76bb234fb63b1cc18f78b2376f5a66e5a7a562a/LICENSE) | 参考 `native/ios-app/Poki/History` 的采样与历史边界，`App/InstalledApps.swift` 的安装名单状态，以及 Duo 的布局与侧载文档。 |
-| [Beayy 固定版本](https://github.com/hengfengliya/beayy/tree/e4a3642f166a48a3b7aaf6c03088fecf842a9129) | `e4a3642f166a48a3b7aaf6c03088fecf842a9129` | [MIT](https://github.com/hengfengliya/beayy/blob/e4a3642f166a48a3b7aaf6c03088fecf842a9129/LICENSE) | 参考 `ios/Phone/Places.swift` 与 `ios/Shared/Visit.swift` 的命名地点和停留事件。`src-tauri/src/mcp.rs` 当前面向活动和日总结。 |
+## Poki
 
-本仓库采用自行实现的 Swift 代码，上游代码引入范围与上游补丁均为空。Poki 和 Beayy 保持独立更新。Poki 的发布版安装器面向 Poki 发布包。xiavis采用同类开发签名直装流程，由 Xcode 对自己的 App 标识签名。 [Poki 直装流程](https://github.com/JosssphZhou/poki/blob/e76bb234fb63b1cc18f78b2376f5a66e5a7a562a/INSTALL-IPHONE.md)
+固定源码为 [e76bb234fb63b1cc18f78b2376f5a66e5a7a562a](https://github.com/JosssphZhou/poki/tree/e76bb234fb63b1cc18f78b2376f5a66e5a7a562a)。与许可、归属、静态库补丁、固定依赖和编译脚本一起保留在 [UpstreamPoki](../UpstreamPoki)。上线构建使用该目录下的独立 App 工程。 [AGPL-3.0](../UpstreamPoki/LICENSE) · [第三方许可](../UpstreamPoki/THIRD_PARTY_NOTICES.md)
 
-iOS 27 通知字段与预览行为参考 Apple 和两个应用的作者文档。锁屏、专注模式、隐藏预览和系统锁定 App 的表现可能随设置与 App 改变，实测需保存当次实际提供的字段。 [Apple WWDC26](https://developer.apple.com/videos/play/wwdc2026/310/) · [即见](https://near.mingxi.io/zh-hans/guide/ios27/walkthrough/) · [NotiKeep](https://notikeep.app/en/ios-27-notification-automation/)
+| 源码范围 | 沿用与修改 |
+| --- | --- |
+| `native/ios-app/Poki/History`、`native/launcher` | 沿用本机授权开发连接、AX 采样、变化检测、静止降频、重连、存储和 Senses 界面。增加独立重连和分 App 的来源权限、事实索引、通知与原文查询。 |
+| `native/ios-app/Poki/Chat`、`Voice`、`native/codex-voice` | 沿用原界面、模型登录和聊天／语音链路。改为个人助理提示词、待办和受权历史上下文。 |
+| `native/ios/PokiCore`、`deploy/cf-relay` | 沿用自管中继、设备签名和客户端授权。App 内仅注册感知与待办工具。 |
+| `native/ios-app/Poki/XiaToday`、`XiaEvents` | xiavis新增的待办、地点、快捷指令通知入口和查询。 |
+| `native/ios-app` 工程和小组件 | 改成独立标识、App Group、回调和图标，保留设计与导航。 |
 
-[Screenpipe](https://screenpipe.com/) 与 [ScreenSearch](https://github.com/nicolasestrem/screensearch) 留给 Windows 阶段。
+Swift 和 Rust 文件中保留既有命名以便对比上游。按 [Poki 品牌条款](../UpstreamPoki/BRAND.md) 换用独立的图标、头像和启动图。涉及下一次迁移的功能请对照固定提交及这个仓库的原生改动。
+
+## 地点与通知
+
+- [Beayy](https://github.com/hengfengliya/beayy/tree/e4a3642f166a48a3b7aaf6c03088fecf842a9129) 的 `ios/Phone/Places.swift` 和 `ios/Shared/Visit.swift` 提供命名地点、到访和停留关联思路。xiavis的定位和提醒代码自行实现。 [MIT 许可证](https://github.com/hengfengliya/beayy/blob/e4a3642f166a48a3b7aaf6c03088fecf842a9129/LICENSE)
+- 通知动作按 iOS 27 的通知自动化接口实现，参考了 Apple、即见、NotiKeep 的行为描述。 [Apple 指南](https://support.apple.com/en-us/guide/shortcuts/apd932ff833f/10.0/ios/27) · [即见](https://near.mingxi.io/zh-hans/guide/ios27/walkthrough/) · [NotiKeep](https://notikeep.app/en/ios-27-notification-automation/)
