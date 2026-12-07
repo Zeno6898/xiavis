@@ -13,6 +13,7 @@ jobs:
     timeout-minutes: 90
     env:
       XIA_VERSION: 0.3.0
+      XIAVIS_SIM_ONLY: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[simulator only]') }}
       XIA_BUNDLE_ID: local.xiaminger.ios
       XIA_APP_GROUP: group.local.xiaminger.ios
     defaults:
@@ -64,6 +65,7 @@ jobs:
           printf 'rust=%s\n' "$(rustc +stable --version | cut -d ' ' -f 2)" >> "$GITHUB_OUTPUT"
 
       - name: Cache device launcher library
+        if: env.XIAVIS_SIM_ONLY != 'true'
         id: launcher
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -71,20 +73,21 @@ jobs:
           key: xia-launcher-ios-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('UpstreamPoki/native/launcher/**', 'UpstreamPoki/native/patches/**', 'UpstreamPoki/desktop/**', 'UpstreamPoki/config/release-source.json', 'UpstreamPoki/deploy/cf-relay/worker.js') }}
 
       - name: Build device launcher library
-        if: steps.launcher.outputs.cache-hit != 'true'
+        if: env.XIAVIS_SIM_ONLY != 'true' && steps.launcher.outputs.cache-hit != 'true'
         run: |
           native/launcher/fetch-idevice.sh
           cargo +stable build --release --locked --target aarch64-apple-ios --manifest-path native/launcher/Cargo.toml
           test -s native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
 
       - name: Save device launcher library
-        if: steps.launcher.outputs.cache-hit != 'true'
+        if: env.XIAVIS_SIM_ONLY != 'true' && steps.launcher.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: UpstreamPoki/native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
           key: ${{ steps.launcher.outputs.cache-primary-key }}
 
       - name: Cache device voice library
+        if: env.XIAVIS_SIM_ONLY != 'true'
         id: voice
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
@@ -94,11 +97,11 @@ jobs:
           key: xia-codex-voice-ios-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('UpstreamPoki/native/codex-voice/**') }}
 
       - name: Build device voice library
-        if: steps.voice.outputs.cache-hit != 'true'
+        if: env.XIAVIS_SIM_ONLY != 'true' && steps.voice.outputs.cache-hit != 'true'
         run: native/codex-voice/build.sh build aarch64-apple-ios
 
       - name: Save device voice library
-        if: steps.voice.outputs.cache-hit != 'true'
+        if: env.XIAVIS_SIM_ONLY != 'true' && steps.voice.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
@@ -121,6 +124,7 @@ jobs:
         run: swift test --package-path native/ios/PokiCore --filter MemoryPagesTests
 
       - name: Build unsigned Release app
+        if: env.XIAVIS_SIM_ONLY != 'true'
         run: |
           xcodebuild -quiet build \
             -project native/ios-app/PokiExternal.xcodeproj \
@@ -133,6 +137,7 @@ jobs:
             MARKETING_VERSION="$XIA_VERSION" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
 
       - name: Validate and package unsigned IPA
+        if: env.XIAVIS_SIM_ONLY != 'true'
         env:
           XIA_IOS_SDK: ${{ steps.toolchain.outputs.sdk }}
         run: |
@@ -185,6 +190,7 @@ jobs:
           cp "$GITHUB_WORKSPACE/UpstreamPoki/native/ios-app/PokiExternal.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" SwiftPackages.resolved
 
       - name: Upload private workflow artifact
+        if: env.XIAVIS_SIM_ONLY != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xiavis-unsigned-iOS

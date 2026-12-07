@@ -32,6 +32,27 @@ fi
 native/codex-voice/build.sh build aarch64-apple-ios-sim
 printf 'libraries=true\n' >> "$GITHUB_OUTPUT"
 
+# Compile only xiavis's focused suites. Other legacy Poki tests still target upstream-only services.
+python3 - <<'PYCODE'
+from pathlib import Path
+
+project = Path("native/ios-app/project-base.yml")
+text = project.read_text(encoding="utf-8")
+sources = {
+    "sources: [PokiTests]": (
+        "sources: [PokiTests/ProbeTests.swift, PokiTests/LoopbackMonitorTests.swift, "
+        "PokiTests/XiaTravelTests.swift]"
+    ),
+    "sources: [PokiUITests]": "sources: [PokiUITests/XiavisTodayNavigationUITests.swift]",
+}
+for old, new in sources.items():
+    if text.count(old) != 1:
+        raise SystemExit("Could not select xiavis's focused test sources: " + old)
+    text = text.replace(old, new)
+project.write_text(text, encoding="utf-8")
+PYCODE
+xcodegen generate --spec native/ios-app/project-external.yml
+
 device=$(xcrun simctl create "xiavis smoke test" "$device_type" "$runtime")
 cleanup() {
   xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
