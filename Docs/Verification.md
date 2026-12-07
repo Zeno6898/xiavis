@@ -25,11 +25,14 @@ Swift 6.2.4 的 `swift test` 通过 16 项。原生 Swift 文件通过语法解�
 
 待在 Xcode 27.1 或更新版本上构建并运行 Duo 模拟器。核对布局、权限界面、空数据状态和手动地点流程。在 Xcode 切换内屏、外屏及分屏。App Intents、锁屏和系统地理围栏以物理设备为准。 [Xcode 27.1 发行说明](https://developer.apple.com/documentation/xcode-release-notes/xcode-27_1-release-notes)
 
+## GitHub 托管 Xcode 构建
+
+
 ## Duo 真机验收
 
-本轮 Cloud 为 Linux。可读取 Poki 中继状态，未执行手机操作。还没有真机安装、通知、耗电或温升结果。
+Codex Cloud 的开发环境为 Linux。可读取 Poki 中继状态，未执行手机操作。还没有真机安装、通知、耗电或温升结果。
 
-Windows 路线增加两项现场检查。先在私有仓库运行云端构建并核对 IPA 的校验值，再用 Windows 本地开发签名安装到 Duo，核对 App 标识和快捷指令是否注册成功。验证同一签名账号和 App 标识覆盖安装时能保留数据。 [Windows 安装步骤](WindowsDeployment.md)
+Windows 路线的云端构建与 IPA 校验已完成。用 Windows 本地开发签名安装到 Duo 后，核对 App 标识和快捷指令是否注册成功，并验证同一签名账号和 App 标识覆盖安装时能保留数据。 [Windows 安装步骤](WindowsDeployment.md)
 
 | 场景 | Duo 上需记录的观察 |
 | --- | --- |
