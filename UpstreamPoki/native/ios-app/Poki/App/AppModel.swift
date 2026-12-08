@@ -1834,7 +1834,8 @@ final class AppModel {
         // owner's answer whether or not Poki is on, and dropping it left that call waiting for the
         // whole approval time.
         switch event {
-        case .approvalRequested, .approvalEnded: break
+        // Read-only MCP stays active independently of device automation.
+        case .relay, .approvalRequested, .approvalEnded: break
         default: guard sessionOn || probeDriven else { return }
         }
         for observer in shellObservers { observer(event) }
@@ -1857,7 +1858,7 @@ final class AppModel {
                 }
             }
         case .relay(let status):
-            let effective: RelayStatus = relayEnabled ? status : .off
+            let effective: RelayStatus = activeRelay == nil ? .off : status
             if effective != relayStatus { log.add("relay", "\(effective)") }
             relayStatus = effective
         case .toolStarted(_, let summary, let session):

@@ -226,6 +226,7 @@ final class LoopbackMonitor {
             }
             let port = RemotePairingPort.current
             var result = await connect("10.7.0.1", port, 1.5)
+            var lockdownAnswered = false
             guard epoch == probeEpoch else { return }
             if result.outcome == "connected" {
                 if portLooks > 0 { resetPortSearch() }
@@ -235,12 +236,12 @@ final class LoopbackMonitor {
                 // 10.7.0.1 reaches this iPhone (lockdown answers, or the phone refused the port), and
                 // the remote pairing service is not on the port Poki uses: iOS may have moved it.
                 // Without this the page says Working while every connection is refused.
-                if lockdown.outcome == "connected" || result.outcome == "refused" {
-                    result = await movedPairingPort(from: port, epoch: epoch) ?? lockdown
+                lockdownAnswered = lockdown.outcome == "connected"
+                if lockdownAnswered || result.outcome == "refused" {
+                    if let moved = await movedPairingPort(from: port, epoch: epoch) { result = moved }
                 } else {
                     // 10.7.0.1 does not reach this iPhone at all: not a moved port.
                     endPortSearch()
-                    result = lockdown
                 }
             }
             guard epoch == probeEpoch else { return }
@@ -265,7 +266,10 @@ final class LoopbackMonitor {
                 AppLog.shared.add("loopback", proxied ? "10.7.0.1 accepts ports nothing listens on: a proxy answers, not this iPhone" : "10.7.0.1 refuses ports nothing listens on: this iPhone answers")
             }
             proxyAnswers = proxied
-            let probed: State = result.outcome == "connected" && !proxied ? .working(ms: result.milliseconds) : proxied || loopbackInterface() != nil ? .noAnswer : .off
+            // Lockdown answering proves the route exists, but Screen History needs RemotePairing.
+            let probed: State = result.outcome == "connected" && !proxied
+                ? .working(ms: result.milliseconds)
+                : proxied || lockdownAnswered || loopbackInterface() != nil ? .noAnswer : .off
             let next = Self.forcedCellular || Self.forced == "noanswer" ? State.noAnswer : Self.forced == "working" ? State.working(ms: 5) : probed
             // Only a change is published, so the screens are not redrawn every 3 s (a redraw while
             // the person drags a list makes scrolling stutter).

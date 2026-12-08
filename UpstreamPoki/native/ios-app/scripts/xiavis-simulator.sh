@@ -41,7 +41,8 @@ text = project.read_text(encoding="utf-8")
 sources = {
     "sources: [PokiTests]": (
         "sources: [PokiTests/ProbeTests.swift, PokiTests/LoopbackMonitorTests.swift, "
-        "PokiTests/XiaTravelTests.swift]"
+        "PokiTests/XiaTravelTests.swift, PokiTests/XiaInvitationTests.swift, "
+        "PokiTests/IsolatedTestStorage.swift, PokiTests/XiaRelayStatusTests.swift]"
     ),
     "sources: [PokiUITests]": "sources: [PokiUITests/XiavisTodayNavigationUITests.swift]",
 }
@@ -81,6 +82,7 @@ xcodebuild -quiet test \
   -destination "id=$device" -derivedDataPath "$build_dir" \
   -parallel-testing-enabled NO \
   -only-testing:PokiTests/ProbeTests -only-testing:PokiTests/LoopbackMonitorTests -only-testing:PokiTests/XiaTravelTests \
+  -only-testing:PokiTests/XiaInvitationTests -only-testing:PokiTests/XiaRelayStatusTests \
   -only-testing:PokiUITests/XiavisTodayNavigationUITests \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \

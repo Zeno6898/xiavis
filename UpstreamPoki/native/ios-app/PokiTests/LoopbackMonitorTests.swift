@@ -153,6 +153,17 @@ final class LoopbackMonitorTests: XCTestCase {
         XCTAssertTrue(monitor.detail.contains("Karing"), monitor.detail)
     }
 
+    func testLockdownAnswerAloneDoesNotMarkRemotePairingReady() async {
+        let monitor = LoopbackMonitor(probe: { _, port, _ in
+            ProbeResult(label: "test", target: "test", outcome: port == 62078 ? "connected" : "refused", milliseconds: 1)
+        }, browsePorts: { ([], nil) }, observeNetwork: false)
+        defer { monitor.pause(); RemotePairingPort.setSearching(false) }
+        monitor.check()
+        await yield { monitor.checkedAt != nil }
+        XCTAssertEqual(monitor.state, .noAnswer)
+        XCTAssertFalse(monitor.isWorking)
+    }
+
     /// The iPhone itself answers its own port and refuses one nothing listens on: Working.
     func testTheIPhoneAnsweringItsOwnPortIsWorking() async {
         let monitor = LoopbackMonitor(probe: { _, port, _ in

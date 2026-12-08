@@ -33,6 +33,9 @@ struct XiaTodayItem: Identifiable, Codable, Equatable, Sendable {
     let placeID: UUID?
     let evidence: XiaTodayEvidence?
     var completedAt: Date?
+    var invitationID: String? = nil
+    var invitationPlace: String? = nil
+    var invitationMatchKey: String? = nil
     fileprivate var reminder: Reminder = .idle
 
     var isCompleted: Bool { completedAt != nil }
@@ -51,7 +54,7 @@ struct XiaTodayItem: Identifiable, Codable, Equatable, Sendable {
 }
 
 enum XiaTodayError: LocalizedError {
-    case emptyTitle, missingPlace, missingItem, invalidRequest, conflictingRequest, missingVisit
+    case emptyTitle, missingPlace, missingItem, invalidRequest, conflictingRequest, missingVisit, missingInvitation
 
     var errorDescription: String? {
         switch self {
@@ -61,6 +64,7 @@ enum XiaTodayError: LocalizedError {
         case .invalidRequest: "无法识别这次添加请求。"
         case .conflictingRequest: "这次添加请求已用于另一件待办。"
         case .missingVisit: "找不到这条到访记录。"
+        case .missingInvitation: "这条邀约已经处理、过期或来源权限已变更。"
         }
     }
 }
@@ -78,6 +82,8 @@ final class XiaTodayStore {
         var visits: [XiaTodayVisit] = []
         var requests: [String: UUID] = [:]
         var originalRequestTitles: [String: String]?
+        var invitations: [XiaInvitation]?
+        var invitationDecisions: [String: Date]?
     }
 
     struct PendingReminder: Equatable, Sendable {
@@ -92,6 +98,7 @@ final class XiaTodayStore {
     var items: [XiaTodayItem] { stored?.items ?? [] }
     var places: [XiaTodayPlace] { stored?.places ?? [] }
     var visits: [XiaTodayVisit] { stored?.visits ?? [] }
+    var invitations: [XiaInvitation] { stored?.invitations ?? [] }
 
     init(fileURL: URL) {
         self.fileURL = fileURL
@@ -133,6 +140,80 @@ final class XiaTodayStore {
         if let key { next.requests[key] = item.id }
         try save(next)
         return item
+    }
+
+
+    /// Each refresh saves pending invitations and promoted todos in the same transaction.
+    @discardableResult
+    func importInvitations(_ found: [XiaInvitation], removing removed: Set<String> = [], at now: Date) throws -> Bool {
+        var next = try load()
+        let previous = next.invitations ?? []
+        let previousDecisions = next.invitationDecisions ?? [:]
+        var pending = previous.filter { $0.expiresAt > now && !removed.contains($0.id) }
+        let decisions = previousDecisions.filter { $0.value > now }
+        var itemIDs = Set(next.items.compactMap(\.invitationID))
+        var promoted = false
+
+        for invitation in found where invitation.expiresAt > now {
+            guard decisions[invitation.id] == nil, !itemIDs.contains(invitation.id) else { continue }
+            if next.items.contains(where: { item in
+                guard item.invitationMatchKey == invitation.matchKey else { return false }
+                if let due = invitation.dueAt { return item.dueAt.map { abs($0.timeIntervalSince(due)) < 60 } ?? false }
+                return abs(item.createdAt.timeIntervalSince(invitation.observedAt)) < 12 * 3_600
+            }) { continue }
+            let nearbyUnanchored = pending.firstIndex {
+                $0.matchKey == invitation.matchKey && ($0.dueAt == nil || invitation.dueAt == nil)
+                    && abs($0.observedAt.timeIntervalSince(invitation.observedAt)) < 12 * 3_600
+            }
+            if let nearbyUnanchored {
+                let earlier = pending[nearbyUnanchored]
+                if invitation.dueAt == nil || earlier.dueAt != nil { continue }
+                pending.remove(at: nearbyUnanchored)
+            }
+            if invitation.confirmed, invitation.dueAt != nil {
+                pending.removeAll { $0.id == invitation.id }
+                next.items.append(Self.invitationItem(invitation, title: invitation.title, dueAt: invitation.dueAt, placeID: nil, createdAt: now))
+                itemIDs.insert(invitation.id)
+                promoted = true
+            } else if !pending.contains(where: { $0.id == invitation.id }) {
+                pending.append(invitation)
+            }
+        }
+        pending = Array(pending.sorted { $0.observedAt > $1.observedAt }.prefix(30))
+        if !promoted, pending == previous, decisions == previousDecisions { return false }
+        next.invitations = pending
+        next.invitationDecisions = decisions
+        try save(next)
+        return promoted
+    }
+
+    func confirmInvitation(id: String, title: String, dueAt: Date?, placeID: UUID? = nil, at now: Date = .now) throws {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...280).contains(title.count) else { throw XiaTodayError.emptyTitle }
+        var next = try load()
+        guard let invitation = next.invitations?.first(where: { $0.id == id && $0.expiresAt > now }),
+              !next.items.contains(where: { $0.invitationID == id }) else { throw XiaTodayError.missingInvitation }
+        if let placeID, !next.places.contains(where: { $0.id == placeID }) { throw XiaTodayError.missingPlace }
+        next.items.append(Self.invitationItem(invitation, title: title, dueAt: dueAt, placeID: placeID, createdAt: now))
+        next.invitations?.removeAll { $0.id == id }
+        try save(next)
+    }
+
+    func dismissInvitation(id: String) throws {
+        var next = try load()
+        guard let invitation = next.invitations?.first(where: { $0.id == id }) else { return }
+        next.invitations?.removeAll { $0.id == id }
+        var decisions = next.invitationDecisions ?? [:]
+        decisions[id] = invitation.expiresAt
+        next.invitationDecisions = decisions
+        try save(next)
+    }
+
+    private static func invitationItem(_ invitation: XiaInvitation, title: String, dueAt: Date?, placeID: UUID?,
+                                       createdAt: Date) -> XiaTodayItem {
+        XiaTodayItem(id: UUID(), title: title, createdAt: createdAt, dueAt: dueAt, placeID: placeID,
+                     evidence: invitation.evidence, completedAt: nil, invitationID: invitation.id,
+                     invitationPlace: invitation.place, invitationMatchKey: invitation.matchKey)
     }
 
     func rename(id: UUID, title: String) throws {

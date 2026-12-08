@@ -22,6 +22,10 @@ NS_ASSUME_NONNULL_BEGIN
 /// The same session, opened when none is, without turning Automation Mode on: no passcode screen and
 /// no banner from this call. A session whose Automation Mode is already on is returned as it is.
 - (nullable id)openWithoutAutomation:(NSError **)error;
+/// A read-only session and whether this call created its generation. Never opens Automation Mode.
+- (nullable id)openHistorySessionOwnedGeneration:(uint64_t *)ownedGeneration;
+/// Release a quiet reader's generation unless another caller has taken it for automation.
+- (void)releaseIdleHistorySession:(uint64_t)generation;
 /// Whether Automation Mode was turned on for the current session and not paused since.
 - (BOOL)automationOn;
 - (nullable id)enabledSessionWithGeneration:(uint64_t *)generation;

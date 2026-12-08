@@ -1,0 +1,87 @@
+import Foundation
+import UIKit
+
+@MainActor
+final class XiaInvitationRefresh {
+    static let shared = XiaInvitationRefresh()
+
+    private var update: Task<Void, Never>?
+    private var needsRefresh = false
+
+    func schedule() {
+        needsRefresh = true
+        guard update == nil else { return }
+        update = Task {
+            while needsRefresh && !Task.isCancelled {
+                needsRefresh = false
+                try? await Task.sleep(for: .seconds(1))
+                await refresh()
+            }
+            update = nil
+        }
+    }
+
+    private func refresh() async {
+        guard !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable else { return }
+        let now = Date.now
+        let capture = HistoryCapture.shared
+        let screenApps = capture.enabled ? Set(XiaInvitation.chatApps.filter { capture.keeps($0) }) : []
+        let notificationApps = XiaInvitation.chatApps.intersection(XiaHistoryPolicy.allowedApps(.notification))
+        let history = HistoryStore.shared
+        let generation = await history.summaryGeneration()
+        _ = await XiaNotificationInbox.shared.drain()
+        let entries = await history.invitationEntries(
+            since: now.addingTimeInterval(-14 * 86_400), notificationApps: notificationApps, screenApps: screenApps
+        )
+        let store = XiaTodayStore.shared
+        let existing = store.invitations
+        var removed: Set<String> = []
+        for invitation in existing where invitation.expiresAt > now {
+            if !(await Self.sourceStillExists(invitation.evidence)) { removed.insert(invitation.id) }
+        }
+        let currentGeneration = await history.summaryGeneration()
+        guard !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable, currentGeneration == generation else { return }
+        let found = entries.reversed().flatMap { XiaInvitation.read($0, now: now) }.filter { Self.sourceAllowed($0.evidence) }
+        do {
+            if try store.importInvitations(found, removing: removed, at: now) {
+                XiaTodayLifecycle.shared.refreshReminders()
+            }
+        } catch {
+            AppLog.shared.add("today", "Invitation refresh did not save: \(error.localizedDescription)")
+        }
+    }
+
+    static func confirm(_ invitation: XiaInvitation, title: String, dueAt: Date, placeID: UUID? = nil) async throws {
+        guard await sourceStillExists(invitation.evidence) else { throw XiaTodayError.missingInvitation }
+        guard dueAt > .now else { throw XiaTodayError.missingInvitation }
+        try XiaTodayStore.shared.confirmInvitation(id: invitation.id, title: title, dueAt: dueAt, placeID: placeID)
+    }
+
+    static func sourceAllowed(_ evidence: XiaTodayEvidence, forExternalRead: Bool = false) -> Bool {
+        guard UIApplication.shared.isProtectedDataAvailable else { return false }
+        let app: String
+        let collected: Bool
+        switch evidence {
+        case .history(_, let source, _):
+            app = source
+            collected = HistoryCapture.shared.enabled && HistoryCapture.shared.keeps(source)
+        case .notification(_, let source, _):
+            app = source
+            collected = XiaHistoryPolicy.allows(.notification, app: source)
+        }
+        guard collected, XiaInvitation.chatApps.contains(app.lowercased()) else { return false }
+        return !forExternalRead || (XiaHistoryMCP.summaryRevision() != nil && XiaHistoryPolicy.allows(.summary, app: app))
+    }
+
+    static func sourceStillExists(_ evidence: XiaTodayEvidence) async -> Bool {
+        guard sourceAllowed(evidence) else { return false }
+        let expected: (id: Int64, app: String, at: Date, kind: String)
+        switch evidence {
+        case .history(let id, let app, let at): expected = (id, app, at, "screen")
+        case .notification(let id, let app, let at): expected = (id, app, at, "notification")
+        }
+        guard let source = await HistoryStore.shared.xiaEvidence(id: expected.id),
+              source.app == expected.app, source.at == expected.at, source.source == expected.kind else { return false }
+        return sourceAllowed(evidence)
+    }
+}

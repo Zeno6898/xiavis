@@ -361,17 +361,13 @@ private struct LoopbackPage: View {
 
         Section {
             LabeledContent {
-                if monitor.state == .checking && !localReady { ProgressView() }
+                if monitor.state == .checking { ProgressView() }
             } label: {
                 Label {
-                    Text(localReady ? "Local automation ready" : headline(monitor))
+                    Text(headline(monitor))
                 } icon: {
-                    if localReady {
-                        Image(systemName: "iphone").foregroundStyle(.secondary)
-                    } else {
-                        Image(systemName: monitor.isWorking ? "checkmark.circle.fill" : monitor.state == .noAnswer ? "exclamationmark.triangle.fill" : "circle.dashed")
-                            .foregroundStyle(monitor.isWorking ? Color.green : monitor.state == .noAnswer ? Color.orange : Color.secondary)
-                    }
+                    Image(systemName: monitor.isWorking ? "checkmark.circle.fill" : monitor.state == .noAnswer ? "exclamationmark.triangle.fill" : "circle.dashed")
+                        .foregroundStyle(monitor.isWorking ? Color.green : monitor.state == .noAnswer ? Color.orange : Color.secondary)
                 }
             }
             .accessibilityIdentifier("loopback.check")
@@ -389,7 +385,7 @@ private struct LoopbackPage: View {
                 } else if let localTrouble {
                     Text(verbatim: localTrouble.text)
                 } else if localReady {
-                    Text("The network loopback is unavailable.")
+                    Text("开发镜像已挂载。可在感知查看蜂窝读屏是否连通。")
                 } else if monitor.proxyAnswers {
                     // A proxy took 10.7.0.1 for itself: its setting is the fix, whichever app was picked.
                     Text(LoopbackMonitor.proxyHint)
@@ -812,7 +808,7 @@ struct SetupStepRow: View {
         let done = model.stepReadyForUse(step)
         LabeledContent {
             if step == .loopback && !model.loopback.isWorking && (model.hasOpenInProcessSession || model.canStartTasks || model.mountedImageStandsIn) {
-                Text("Local automation ready").foregroundStyle(.secondary)
+                Text("回环未连通").foregroundStyle(.secondary)
             } else if step == .loopback && model.loopback.state == .checking && model.setup.loopback != .none {
                 Text("Checking…").foregroundStyle(.secondary)
             } else if done {

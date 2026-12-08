@@ -77,6 +77,7 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
         store.reloadIfNeeded()
         reconcileLocation()
         refreshReminders()
+        XiaInvitationRefresh.shared.schedule()
     }
 
     func mode(for placeID: UUID) -> XiaTodayPlaceMode? {

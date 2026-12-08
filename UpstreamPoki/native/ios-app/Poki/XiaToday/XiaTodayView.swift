@@ -18,6 +18,8 @@ struct XiaTodayView: View {
     @State private var lifecycle = XiaTodayLifecycle.shared
     @State private var adding = false
     @State private var editing: XiaTodayItem?
+    @State private var reviewing: XiaInvitation?
+    @State private var confirmingInvitation: String?
     @State private var showingCompleted = false
     @State private var error: String?
 
@@ -35,6 +37,7 @@ struct XiaTodayView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else { taskCard(pendingToday) }
 
+                if !invitations.isEmpty { invitationCard }
                 if !upcoming.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("之后").font(.allo(.subheadline, .semibold)).foregroundStyle(.secondary)
@@ -74,6 +77,7 @@ struct XiaTodayView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) { actions }
         .sheet(isPresented: $adding) { XiaTodayQuickAdd() }
         .sheet(item: $editing) { item in XiaTodayQuickAdd(editing: item) }
+        .sheet(item: $reviewing) { invitation in XiaTodayQuickAdd(reviewing: invitation) }
         .alert("待办", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好", role: .cancel) {}
         } message: { Text(error ?? "") }
@@ -164,6 +168,61 @@ struct XiaTodayView: View {
         return first == second ? a.createdAt < b.createdAt : first < second
     }
 
+    private var invitations: [XiaInvitation] {
+        let now = Date.now
+        return store.invitations.filter { $0.expiresAt > now && XiaInvitationRefresh.sourceAllowed($0.evidence) }
+    }
+
+    private var invitationCard: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("待确认").font(.allo(.subheadline, .semibold)).foregroundStyle(.secondary)
+            ForEach(invitations) { invitation in
+                VStack(alignment: .leading, spacing: 8) {
+                    Button { reviewing = invitation } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(invitation.title).font(.allo(.body, .medium)).foregroundStyle(.primary)
+                            Label(invitation.place, systemImage: "location")
+                            if let due = invitation.dueAt {
+                                Label(due.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
+                            } else {
+                                Label("\(invitation.timeText) · 日期或时段待核对", systemImage: "calendar")
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    HStack(spacing: 12) {
+                        if let due = invitation.dueAt {
+                            Button("加入待办") { confirm(invitation, due: due) }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(confirmingInvitation != nil)
+                        } else {
+                            Button("核对时间") { reviewing = invitation }
+                                .buttonStyle(.bordered)
+                        }
+                        Button("忽略") { update { try store.dismissInvitation(id: invitation.id) } }
+                            .buttonStyle(.borderless)
+                    }
+                }
+                .font(.allo(.footnote))
+                .padding(14)
+                .background(Tint.fill, in: .rect(cornerRadius: 16))
+            }
+        }
+    }
+
+    private func confirm(_ invitation: XiaInvitation, due: Date) {
+        confirmingInvitation = invitation.id
+        Task {
+            defer { confirmingInvitation = nil }
+            do {
+                try await XiaInvitationRefresh.confirm(invitation, title: invitation.title, dueAt: due)
+                await lifecycle.requestReminderAuthorization()
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
     private func taskCard(_ tasks: [XiaTodayItem]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(tasks) { task in
@@ -203,7 +262,10 @@ struct XiaTodayView: View {
                         Label(due.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
                             .font(.allo(.caption)).foregroundStyle(.secondary)
                     }
-                    if let id = item.placeID, let place = store.places.first(where: { $0.id == id }) {
+                    if let place = item.invitationPlace {
+                        Label(place, systemImage: "mappin").font(.allo(.caption)).foregroundStyle(.secondary)
+                    }
+                    if let id = item.placeID, let place = store.places.first(where: { $0.id == id }), place.label != item.invitationPlace {
                         Label(place.label, systemImage: "location").font(.allo(.caption)).foregroundStyle(.secondary)
                     }
                     if let evidence = item.evidence {
@@ -258,6 +320,8 @@ struct XiaTodayQuickAdd: View {
     @State private var listening = false
     @State private var startingSpeech = false
     @State private var dictationPrefix = ""
+    @State private var savingInvitation = false
+    private let invitation: XiaInvitation?
     private let evidence: XiaTodayEvidence?
     private let editing: XiaTodayItem?
     private let store = XiaTodayStore.shared
@@ -266,12 +330,25 @@ struct XiaTodayQuickAdd: View {
     init(suggestedTitle: String = "", evidence: XiaTodayEvidence? = nil) {
         _title = State(initialValue: suggestedTitle)
         self.evidence = evidence
+        self.invitation = nil
+        editing = nil
+    }
+
+    init(reviewing invitation: XiaInvitation) {
+        _title = State(initialValue: invitation.title)
+        if let due = invitation.dueAt {
+            _date = State(initialValue: due)
+            _timed = State(initialValue: true)
+        }
+        evidence = invitation.evidence
+        self.invitation = invitation
         editing = nil
     }
 
     init(editing item: XiaTodayItem) {
         _title = State(initialValue: item.title)
         evidence = item.evidence
+        invitation = nil
         editing = item
     }
 
@@ -288,6 +365,15 @@ struct XiaTodayQuickAdd: View {
                         .labelStyle(.iconOnly)
                         .buttonStyle(.borderless)
                         .disabled(startingSpeech)
+                    }
+                }
+                if let place = editing?.invitationPlace ?? invitation?.place {
+                    Section {
+                        Label(place, systemImage: "mappin")
+                        if let invitation, invitation.dueAt == nil {
+                            Text("消息写的是「\(invitation.timeText)」。请设置确认后的日期和时间。")
+                                .font(.allo(.footnote)).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 if let item = editing {
@@ -315,7 +401,7 @@ struct XiaTodayQuickAdd: View {
                         Toggle("定时提醒", isOn: $timed)
                         if timed {
                             DatePicker("提醒时间", selection: $date, in: .now..., displayedComponents: [.date, .hourAndMinute])
-                        } else if let proposed = XiaTodayInput.proposedDate(in: title) {
+                        } else if invitation == nil, let proposed = XiaTodayInput.proposedDate(in: title) {
                             Button {
                                 date = proposed
                                 timed = true
@@ -338,7 +424,7 @@ struct XiaTodayQuickAdd: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(editing == nil ? "添加" : "保存", action: save)
-                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || startingSpeech)
+                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || startingSpeech || savingInvitation || (invitation != nil && !timed))
                 }
             }
         }
@@ -359,6 +445,18 @@ struct XiaTodayQuickAdd: View {
         }
         if timed, date <= .now {
             error = "请选择未来的提醒时间。"
+            return
+        }
+        if let invitation {
+            savingInvitation = true
+            Task {
+                defer { savingInvitation = false }
+                do {
+                    try await XiaInvitationRefresh.confirm(invitation, title: title, dueAt: date, placeID: placeID)
+                    dismiss()
+                    await lifecycle.requestReminderAuthorization()
+                } catch { self.error = error.localizedDescription }
+            }
             return
         }
         do {

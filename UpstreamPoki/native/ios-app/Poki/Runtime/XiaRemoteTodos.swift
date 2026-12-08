@@ -66,6 +66,9 @@ enum XiaRemoteTodos {
         let calendar = Calendar.current
         let tomorrow = calendar.dateInterval(of: .day, for: now)?.end ?? now
         let items = store.items.filter { item in
+            if item.invitationID != nil {
+                guard let source = item.evidence, XiaInvitationRefresh.sourceAllowed(source, forExternalRead: true) else { return false }
+            }
             if let ended = item.completedAt { return calendar.isDate(ended, inSameDayAs: now) }
             return item.dueAt.map { $0 < tomorrow } ?? true
         }.sorted { lhs, rhs in

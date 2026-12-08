@@ -1,0 +1,244 @@
+import Foundation
+
+struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
+    let id: String
+    let matchKey: String
+    let title: String
+    let place: String
+    let timeText: String
+    let dueAt: Date?
+    let observedAt: Date
+    let expiresAt: Date
+    let evidence: XiaTodayEvidence
+    let confirmed: Bool
+
+    static let chatApps: Set<String> = ["com.tencent.xin", "vn.com.vng.zingalo"]
+
+    private static let meal = #"一起吃饭|约(?:个|你|上你)?饭|聚餐|吃[早午晚]?饭|吃(?:早餐|午餐|晚餐)|(?:ăn|đi ăn)\s+(?:cơm|sáng|trưa|tối)|dùng bữa"#
+    private static let meeting = #"碰面|见个面|见面|会面|开会|面谈|gặp(?: mặt| nhau| bạn)?|hẹn(?: gặp)?|họp"#
+    private static let settled = #"就这么定|就这样定|已经约好|已约好|已经确认|已确认|时间地点都定了|说好了|已经定好|已经订好|约好了|定好了|đã chốt|đã hẹn|đã thống nhất|thống nhất rồi"#
+    private static let unsettled = #"(?<!已)(?:暂定|待定|待确认)|还没(?:确定|定好|确认)|没(?:有)?(?:确认|约好|定好)|不确定|可能|或者|改期|改到|推迟|取消|不过去了|不去了|几点|哪天|哪里|要不要|能不能|行不行|可以吗|可以么|[吗嘛么][？?]?$|chưa chốt|chưa xác nhận|hủy|huỷ|dời|đổi (?:lịch|giờ|sang)|hay là|được không|(?:không|nhé)\s*[?？]?$"#
+    private static let invalid = #"取消|不过去了|不去了|不见了|不约了|改期|改到|推迟|已结束|hủy|huỷ|không đi|dời|đổi (?:lịch|giờ|sang)"#
+    private static let explicitDay = #"(?<![A-Za-z\d/])(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})(?![\d/])|(?:(\d{4})年)?\s*(\d{1,2})月\s*(\d{1,2})[日号]|(?:ngày\s+)?(\d{1,2})\s*tháng\s*(\d{1,2})(?:\s*năm\s*(\d{4}))?"#
+    private static let relativeDay = #"今天|今晚|明天|明晚|后天|後天|hôm nay|tối nay|ngày mai|tối mai|ngày kia"#
+    private static let weekday = #"(?:星期|礼拜|禮拜|周|週)([一二三四五六日天])|\bthứ\s+(hai|ba|tư|năm|sáu|bảy)\b|\b(chủ nhật)\b"#
+    private static let period = #"凌晨|早上|上午|中午|下午|傍晚|晚上|今晚|明晚|(?<!\p{L})(?:buổi\s+)?(?:sáng|trưa|chiều|tối)(?!\p{L})"#
+    private static let clock = #"(?<![\d/A-Za-z])([0-9]{1,2}|[零〇一二两兩三四五六七八九十]{1,3})\s*(?:([:：])\s*([0-9]{2})(?!\d)|(?:点|點|时|時|giờ|h)\s*([0-9]{1,2}|半)?(?:\s*分)?)(?![\d/])"#
+    private static let placeStart = #"地\s*点\s*[：:]?\s*|餐厅\s*[：:]\s*|地址\s*[：:]\s*|在\s*|去\s*|(?<!\p{L})(?:địa điểm\s*[：:]?\s*|địa chỉ\s*[：:]?\s*|(?:ở|tại)\s+)"#
+    private static let placeEnd = #"[\n，,。！？!?；;]|(?:一起)?吃[早午晚]?[饭飯]|吃(?:早餐|午餐|晚餐)|见面|碰面|集合|等你|吧\s*$|行吗|可以吗|好吗|可以么|\s+(?:ăn\s+(?:cơm|sáng|trưa|tối)|gặp|nhé|nha|được không|đã chốt)\b|就这么定|就这样定|已经约好|已约好|已经确认|已确认|时间\s*[：:]"#
+
+    static func mayContainInvite(in text: String) -> Bool {
+        has(meal, in: text) || has(meeting, in: text)
+    }
+
+    static func read(_ entry: HistoryEntry, now: Date, calendar: Calendar = .current) -> [Self] {
+        let text = String(entry.text.prefix(8_192)).precomposedStringWithCanonicalMapping.folding(options: .widthInsensitive, locale: nil)
+        guard mayContainInvite(in: text), !XiaHistoryPolicy.containsCredentials([entry.title, text]) else { return [] }
+        let notification = entry.source == "notification"
+        let reliableRelativeDate = notification && entry.notification?.timeBasis == .systemReported
+        let sourceName = displayName(entry, isNotification: notification)
+        let evidence: XiaTodayEvidence = notification
+            ? .notification(entryID: entry.id, appBundleID: entry.app, at: entry.at)
+            : .history(entryID: entry.id, appBundleID: entry.app, at: entry.at)
+        return messageSegments(text, notification: notification).compactMap { message in
+            guard mayContainInvite(in: message), !has(invalid, in: message),
+                  let place = explicitPlace(in: message), let time = statedClock(in: message) else { return nil }
+            let day = statedDay(in: message, anchor: entry.at, reliableRelativeDate: reliableRelativeDate, calendar: calendar)
+            guard !day.invalid else { return nil }
+            let dueAt = day.date.flatMap { date in
+                time.hour.flatMap { hour in exactDate(on: date, hour: hour, minute: time.minute, calendar: calendar) }
+            }
+            let duration: TimeInterval = 86_400
+            if let dueAt {
+                guard dueAt > now, dueAt.timeIntervalSince(now) < 90 * duration else { return nil }
+            } else if let date = day.date {
+                guard (calendar.dateInterval(of: .day, for: date)?.end ?? date) > now,
+                      date.timeIntervalSince(now) < 90 * duration else { return nil }
+            } else {
+                guard now.timeIntervalSince(entry.at) < 2 * duration else { return nil }
+            }
+            let kind = has(meal, in: message) ? "吃饭" : "见面"
+            let placeKey = normalize(place)
+            let matchKey = "\(kind)|\(placeKey)|\(time.hour ?? time.statedHour):\(time.minute)"
+            let id = dueAt.map { "\(kind)|\(placeKey)|\(Int($0.timeIntervalSince1970 / 60))" }
+                ?? "\(matchKey)|\(calendar.startOfDay(for: day.date ?? entry.at).timeIntervalSince1970)|\(normalize(day.text))"
+            let accepted = !has(unsettled, in: message) && has(settled, in: message)
+            // A notification preview can omit a nearby caveat. Keep it as a candidate until reviewed.
+            let confirmed = dueAt != nil && accepted && entry.notification?.preview != true && (notification || !has(invalid, in: text))
+            let title = sourceName.map { "\(kind) · \($0)" } ?? "\(kind)邀约"
+            let timeText = day.text.isEmpty || time.text.contains(day.text) ? time.text : "\(day.text) \(time.text)"
+            return Self(id: id, matchKey: matchKey, title: title, place: place, timeText: timeText, dueAt: dueAt,
+                        observedAt: entry.at, expiresAt: dueAt ?? day.date.flatMap { calendar.dateInterval(of: .day, for: $0)?.end }
+                            ?? entry.at.addingTimeInterval(2 * duration),
+                        evidence: evidence, confirmed: confirmed)
+        }
+    }
+
+    private static func messageSegments(_ text: String, notification: Bool) -> [String] {
+        let lines = text.split(whereSeparator: \.isNewline).map { String($0).trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        if notification || lines.count == 1 { return [String(text.prefix(1_600))] }
+        // Keep each visible chat message separate. Only join clearly labelled field lines.
+        return lines.indices.compactMap { index in
+            let line = lines[index]
+            guard mayContainInvite(in: line) else { return nil }
+            let fields = lines.dropFirst(index + 1).prefix(3).prefix {
+                has(#"^(?:时间|地点|地址|餐厅|thời gian|địa điểm|địa chỉ)\s*[：:]"#, in: $0)
+            }
+            return ([line] + Array(fields)).joined(separator: "\n")
+        }
+    }
+
+    private static func explicitPlace(in text: String) -> String? {
+        let starts = matches(placeStart, in: text)
+        let choices: [String] = starts.compactMap { start in
+            guard let startRange = Range(start.range, in: text) else { return nil }
+            let tail = String(text[startRange.upperBound...])
+            let end = matches(placeEnd, in: tail).first.flatMap { Range($0.range, in: tail)?.lowerBound } ?? tail.endIndex
+            let place = String(tail[..<end]).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "《》「」『』\"' .:")))
+            let generic = ["那里", "那边", "这里", "这边", "老地方", "餐厅", "饭店", "附近", "公司附近", "家里", "nhà hàng", "quán", "chỗ cũ", "ở đó", "đó", "đây"]
+            guard (2...80).contains(place.count), place.contains(where: \.isLetter),
+                  !generic.contains(place.lowercased()), !has(clock, in: place),
+                  !place.hasPrefix("哪"), !place.hasPrefix("什么") else { return nil }
+            return place
+        }
+        guard let first = choices.first, choices.allSatisfy({ normalize($0) == normalize(first) }) else { return nil }
+        return first
+    }
+
+    private static func statedClock(in text: String) -> (hour: Int?, statedHour: Int, minute: Int, text: String)? {
+        let readings = matches(clock, in: text).compactMap { match -> (Int?, Int, Int, String)? in
+            guard let range = Range(match.range, in: text), let raw = group(match, 1, in: text), let hour = number(raw), (0...23).contains(hour) else { return nil }
+            let minuteText = group(match, 3, in: text) ?? group(match, 4, in: text)
+            let minute = minuteText == "半" ? 30 : minuteText.flatMap(Int.init) ?? 0
+            guard (0...59).contains(minute) else { return nil }
+            let prefix = String(text[..<range.lowerBound].suffix(12))
+            let suffix = String(text[range.upperBound...].prefix(9))
+            let before = matches(period, in: prefix).last.flatMap { Range($0.range, in: prefix).map { String(prefix[$0]) } }
+            let after = matches(#"^\s*(?:sáng|trưa|chiều|tối)(?!\p{L})"#, in: suffix).first
+                .flatMap { Range($0.range, in: suffix).map { String(suffix[$0]).trimmingCharacters(in: .whitespaces) } }
+            let period = after ?? before
+            let afternoon = period.map { part in ["下午", "傍晚", "晚上", "今晚", "明晚", "chiều", "tối"].contains { part.contains($0) } } ?? false
+            let morning = period.map { part in ["凌晨", "早上", "上午", "sáng"].contains { part.contains($0) } } ?? false
+            let noon = period.map { part in ["中午", "trưa"].contains { part.contains($0) } } ?? false
+            let definite = hour > 12 || hour == 0 || raw.hasPrefix("0") || group(match, 2, in: text) != nil && raw.count == 2
+            var resolved: Int?
+            if afternoon, (1...12).contains(hour) { resolved = hour % 12 + 12 }
+            else if morning, (1...12).contains(hour) { resolved = hour % 12 }
+            else if noon, hour == 12 || hour == 1 { resolved = hour == 12 ? 12 : 13 }
+            else if definite, !morning { resolved = hour }
+            let phrase = [before, String(text[range]), after].compactMap { $0 }.joined(separator: " ")
+            return (resolved, hour, minute, phrase)
+        }
+        guard let first = readings.first, readings.allSatisfy({ $0.0 == first.0 && $0.1 == first.1 && $0.2 == first.2 }) else { return nil }
+        return (first.0, first.1, first.2, first.3)
+    }
+
+    private static func statedDay(in text: String, anchor: Date, reliableRelativeDate: Bool,
+                                  calendar: Calendar) -> (date: Date?, text: String, invalid: Bool) {
+        let dates = matches(explicitDay, in: text)
+        let relative = matches(relativeDay, in: text).compactMap { Range($0.range, in: text).map { String(text[$0]).lowercased() } }
+        let weekdays = matches(weekday, in: text)
+        guard dates.count <= 1, Set(relative).count <= 1, weekdays.count <= 1, dates.isEmpty || relative.isEmpty else { return (nil, "", true) }
+
+        if let match = dates.first, let range = Range(match.range, in: text) {
+            let parsedMonth: Int?
+            let parsedDay: Int?
+            let parsedYear: Int?
+            if let first = group(match, 2, in: text).flatMap(Int.init), let second = group(match, 3, in: text).flatMap(Int.init) {
+                parsedYear = group(match, 1, in: text).flatMap(Int.init)
+                let slashDate = parsedYear == nil && text[range].contains("/")
+                parsedMonth = slashDate ? second : first
+                parsedDay = slashDate ? first : second
+            } else {
+                parsedYear = (group(match, 4, in: text) ?? group(match, 9, in: text)).flatMap(Int.init)
+                parsedMonth = (group(match, 5, in: text) ?? group(match, 8, in: text)).flatMap(Int.init)
+                parsedDay = (group(match, 6, in: text) ?? group(match, 7, in: text)).flatMap(Int.init)
+            }
+            guard let month = parsedMonth, let day = parsedDay, (1...12).contains(month), (1...31).contains(day) else { return (nil, "", true) }
+            let year = parsedYear ?? calendar.component(.year, from: anchor)
+            func date(in year: Int) -> Date? {
+                guard let date = calendar.date(from: DateComponents(year: year, month: month, day: day)),
+                      calendar.component(.month, from: date) == month, calendar.component(.day, from: date) == day else { return nil }
+                return date
+            }
+            var dated = date(in: year)
+            if parsedYear == nil, let value = dated, value < calendar.startOfDay(for: anchor),
+               month < calendar.component(.month, from: anchor), calendar.component(.month, from: anchor) >= 11, month <= 2 {
+                dated = date(in: year + 1)
+            }
+            if let value = dated, let explicitWeekday = weekdays.first.flatMap({ weekdayValue($0, in: text) }),
+               calendar.component(.weekday, from: value) != explicitWeekday { return (nil, "", true) }
+            return (dated, String(text[range]), dated == nil)
+        }
+
+        if let word = relative.first {
+            let tomorrow = ["明天", "明晚", "ngày mai", "tối mai"]
+            let dayAfter = ["后天", "後天", "ngày kia"]
+            let offset = tomorrow.contains(word) ? 1 : dayAfter.contains(word) ? 2 : 0
+            let date = reliableRelativeDate ? calendar.date(byAdding: .day, value: offset, to: anchor) : nil
+            if let date, let explicitWeekday = weekdays.first.flatMap({ weekdayValue($0, in: text) }),
+               calendar.component(.weekday, from: date) != explicitWeekday { return (nil, "", true) }
+            return (date, word, false)
+        }
+        if let match = weekdays.first, let range = Range(match.range, in: text), let target = weekdayValue(match, in: text) {
+            let elapsed = (target - calendar.component(.weekday, from: anchor) + 7) % 7
+            let date = reliableRelativeDate ? calendar.date(byAdding: .day, value: elapsed, to: anchor) : nil
+            return (date, String(text[range]), false)
+        }
+        return (nil, "", false)
+    }
+
+    private static func weekdayValue(_ match: NSTextCheckingResult, in text: String) -> Int? {
+        let values = ["日": 1, "天": 1, "chủ nhật": 1, "一": 2, "hai": 2, "二": 3, "ba": 3, "三": 4, "tư": 4,
+                      "四": 5, "năm": 5, "五": 6, "sáu": 6, "六": 7, "bảy": 7]
+        return (group(match, 1, in: text) ?? group(match, 2, in: text) ?? group(match, 3, in: text))
+            .flatMap { values[$0.lowercased()] }
+    }
+
+    private static func exactDate(on day: Date, hour: Int, minute: Int, calendar: Calendar) -> Date? {
+        guard let value = calendar.date(bySettingHour: hour, minute: minute, second: 0, of: day, matchingPolicy: .strict),
+              calendar.isDate(day, inSameDayAs: value), calendar.component(.hour, from: value) == hour,
+              calendar.component(.minute, from: value) == minute else { return nil }
+        return value
+    }
+
+    private static func displayName(_ entry: HistoryEntry, isNotification: Bool) -> String? {
+        let raw = isNotification ? entry.notification?.sender ?? entry.notification?.conversation ?? entry.title : entry.title
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let appLabels = ["zalo", "wechat", "weixin", "微信", "聊天", "chat", "消息", "tin nhắn"]
+        return (1...32).contains(value.count) && !appLabels.contains(value.lowercased()) && !mayContainInvite(in: value) && !has(clock, in: value)
+            ? value : nil
+    }
+
+    private static func number(_ text: String) -> Int? {
+        if let integer = Int(text) { return integer }
+        let values: [Character: Int] = ["零": 0, "〇": 0, "一": 1, "二": 2, "两": 2, "兩": 2, "三": 3, "四": 4,
+                                          "五": 5, "六": 6, "七": 7, "八": 8, "九": 9]
+        if let tens = text.firstIndex(of: "十") {
+            let tensDigit = tens == text.startIndex ? 1 : values[text[text.index(before: tens)]]
+            let rest = text.index(after: tens)
+            let onesDigit = rest == text.endIndex ? 0 : values[text[rest]]
+            guard let tensDigit, let onesDigit else { return nil }
+            return tensDigit * 10 + onesDigit
+        }
+        return text.count == 1 ? text.first.flatMap { values[$0] } : nil
+    }
+
+    private static func has(_ pattern: String, in text: String) -> Bool {
+        text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
+    private static func matches(_ pattern: String, in text: String) -> [NSTextCheckingResult] {
+        (try? NSRegularExpression(pattern: pattern, options: .caseInsensitive))?
+            .matches(in: text, range: NSRange(text.startIndex..., in: text)) ?? []
+    }
+
+    private static func group(_ match: NSTextCheckingResult, _ index: Int, in text: String) -> String? {
+        Range(match.range(at: index), in: text).map { String(text[$0]) }
+    }
+
+    private static func normalize(_ value: String) -> String {
+        value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+            .filter { $0.isLetter || $0.isNumber }
+    }
+}

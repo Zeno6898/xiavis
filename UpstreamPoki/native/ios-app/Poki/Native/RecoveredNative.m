@@ -319,6 +319,29 @@ static NSArray<NSString *> *SRSelectorsWith(Class cls, NSString *part) {
     @try { return [self prepareLocked:error enable:NO]; }
     @finally { [_prepareLock unlock]; }
 }
+- (id)openHistorySessionOwnedGeneration:(uint64_t *)ownedGeneration {
+    [_prepareLock lock];
+    uint64_t before = self.generation;
+    *ownedGeneration = 0;
+    @try {
+        if (self.automationOn) return nil;
+        return [self prepareLocked:NULL enable:NO];
+    } @finally {
+        uint64_t generation = self.generation;
+        if (generation != before) *ownedGeneration = generation;
+        [_prepareLock unlock];
+    }
+}
+
+- (void)releaseIdleHistorySession:(uint64_t)generation {
+    [_prepareLock lock];
+    @try {
+        if (generation == self.generation && !self.automationOn) [self close];
+    } @finally {
+        [_prepareLock unlock];
+    }
+}
+
 - (BOOL)automationOn {
     [_lifecycleLock lock];
     BOOL value = _observed != nil && _enabled == _observed && !_invalidated && _enabledGeneration == _generation;

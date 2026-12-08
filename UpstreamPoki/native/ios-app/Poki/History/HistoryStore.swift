@@ -179,13 +179,15 @@ final class HistoryStore: @unchecked Sendable {
         queue.async {
             let packed = tree.flatMap { try? ($0 as NSData).compressed(using: .zlib) as Data }
             let facts = Self.encoded(XiaHistoryFacts.extract([title, text])) ?? ""
-            self.run("INSERT INTO entries (at, app, title, text, tree, xia_facts) VALUES (?, ?, ?, ?, ?, ?)",
-                     [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .text(facts)])
+            if self.run("INSERT INTO entries (at, app, title, text, tree, xia_facts) VALUES (?, ?, ?, ?, ?, ?)",
+                        [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .text(facts)]) {
+                Self.refreshInvitations(app: app, text: text)
+            }
         }
     }
 
     func addNotification(_ receipt: XiaNotification) async -> Bool {
-        await fetch {
+        let kept = await fetch {
             guard XiaHistoryPolicy.allows(.notification, app: receipt.app) else { return false }
             let metadata = XiaNotificationMetadata(subtitle: receipt.subtitle, sender: receipt.sender,
                                                    conversation: receipt.conversation, timeBasis: receipt.timeBasis,
@@ -199,6 +201,14 @@ final class HistoryStore: @unchecked Sendable {
                       .text(receipt.body ?? ""), .text(receipt.id.uuidString), .text(meta), .text(index),
                       .integer(receipt.preview ? 1 : 0)])
         }
+        if kept { Self.refreshInvitations(app: receipt.app, text: receipt.body ?? "") }
+        return kept
+    }
+
+    private static func refreshInvitations(app: String, text: String) {
+        guard XiaInvitation.chatApps.contains(app.lowercased()),
+              XiaInvitation.mayContainInvite(in: String(text.prefix(8_192))) else { return }
+        Task { @MainActor in XiaInvitationRefresh.shared.schedule() }
     }
 
     private static func encoded<T: Encodable>(_ value: T) -> String? {
@@ -358,6 +368,27 @@ final class HistoryStore: @unchecked Sendable {
         await fetch {
             self.rows("SELECT id, at, app, title, substr(text, 1, 240), source, '' FROM entries ORDER BY at DESC, id DESC LIMIT ?", [.integer(Int64(limit))], Self.entry)
         }
+    }
+
+    /// Recent chat evidence, limited to enrolled chat apps and authorized collection sources.
+    func invitationEntries(since start: Date, notificationApps: Set<String>, screenApps: Set<String>) async -> [HistoryEntry] {
+        let sources = [("notification", notificationApps), ("screen", screenApps)].filter { !$0.1.isEmpty }
+        guard !sources.isEmpty else { return [] }
+        let appClauses = sources.map { _, apps in
+            let markers = Array(repeating: "?", count: apps.count).joined(separator: ",")
+            return "(source = ? AND lower(app) IN (\(markers)))"
+        }.joined(separator: " OR ")
+        let terms = ["吃", "约饭", "聚餐", "见面", "碰面", "会面", "开会", "面谈", "ăn ", "Ăn ", "gặp", "Gặp", "hẹn", "Hẹn", "họp", "Họp", "dùng bữa", "Dùng bữa"]
+        let termClauses = terms.map { _ in "instr(text, ?) > 0" }.joined(separator: " OR ")
+        let values: [Bound] = [.real(start.timeIntervalSince1970)] + sources.flatMap { source, apps in
+            [.text(source)] + apps.sorted().map(Bound.text)
+        } + terms.map(Bound.text)
+        let sql = """
+            SELECT id, at, app, title, substr(text, 1, 8192), source, notification_meta FROM entries
+            WHERE at >= ? AND (\(appClauses)) AND (\(termClauses))
+            ORDER BY at DESC, id DESC LIMIT 160
+            """
+        return await fetch { self.rows(sql, values, Self.entry) }
     }
 
     /// Recent ticket evidence from fields the phone owner chose to collect.
