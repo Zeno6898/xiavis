@@ -385,7 +385,7 @@ private struct LoopbackPage: View {
                 } else if let localTrouble {
                     Text(verbatim: localTrouble.text)
                 } else if localReady {
-                    Text("开发镜像已挂载。可在感知查看蜂窝读屏是否连通。")
+                    Text("开发镜像已挂载。感知的读屏状态以原生连接为准。")
                 } else if monitor.proxyAnswers {
                     // A proxy took 10.7.0.1 for itself: its setting is the fix, whichever app was picked.
                     Text(LoopbackMonitor.proxyHint)

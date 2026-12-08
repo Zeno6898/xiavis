@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import PokiCore
 import SwiftUI
 import UIKit
@@ -170,19 +171,10 @@ final class HistoryCapture: ObservableObject {
     private(set) var lastOpenedAt: Date?
     private var loopbackBlocked = false
     @Published private(set) var networkPageAnswered = false
+    private var loggedNativeRecord = false
+    private static let nativeHistoryLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "xiavis", category: "ScreenHistory")
 
-    enum CellularReadState: Equatable {
-        case idle, checking, ready, unavailable
-    }
-
-    @Published private(set) var cellularReadState: CellularReadState = .idle
-
-    #if !targetEnvironment(simulator)
-    private let cellularReader = CellularHistoryReader()
-    private var lastCellularPage: CellularHistoryReader.Page?
-    #endif
-
-    var needsLoopbackRecovery: Bool { enabled && loopbackBlocked && !lockedOrDark && cellularReadState != .ready }
+    var needsLoopbackRecovery: Bool { enabled && loopbackBlocked && !lockedOrDark }
 
     func recoverLoopbackIfNeeded(_ model: AppModel) {
         guard needsLoopbackRecovery, !model.hasOpenInProcessSession, !model.loopback.isWorking else { return }
@@ -221,7 +213,7 @@ final class HistoryCapture: ObservableObject {
     /// no run is going. With `replace` a tunnel that does not answer is given up and a new one
     /// tried at once.
     func askTunnel(replace: Bool) -> UInt64? {
-        guard isRunning, cellularReadState == .idle else { return nil }
+        guard isRunning else { return nil }
         if answers.count > 16 { answers = [:] }
         return HistoryBridge.check(replace: replace)
     }
@@ -489,7 +481,7 @@ final class HistoryCapture: ObservableObject {
         if model.hasOpenInProcessSession { return .task }
         #if !targetEnvironment(simulator)
         if model.pairingPath == nil { return .notPaired }
-        if !model.loopback.isWorking && !canTryCellularReader(model) { return .noConnection }
+        if !model.loopback.isWorking { return .noConnection }
         #endif
         return nil
     }
@@ -537,6 +529,7 @@ final class HistoryCapture: ObservableObject {
         failingSince = nil
         notified = false
         networkPageAnswered = false
+        loggedNativeRecord = false
         tally = Tally()
         hintsSaid = []
         tellLists()
@@ -586,27 +579,10 @@ final class HistoryCapture: ObservableObject {
             while self.run == me {
                 let left = self.once || self.always ? duration : Int(until.timeIntervalSinceNow.rounded())
                 if left < (self.once ? 1 : 5) { break }
-                if self.canTryCellularReader(model) {
-                    if self.lockedOrDark || !UIApplication.shared.isProtectedDataAvailable {
-                        if self.once { self.end(me, .locked); return }
-                        self.hold(.locked, model: nil)
-                    } else {
-                        let kept = await self.readCellularPage(model, run: me)
-                        guard self.run == me else { return }
-                        if self.once {
-                            let result: Status = !kept && self.cellularReadState == .unavailable ? .noConnection : .finished
-                            self.end(me, result)
-                            return
-                        }
-                    }
-                    try? await Task.sleep(for: .seconds(Self.interval))
-                    continue
-                }
-                self.stopCellularReader()
                 // A run with no end does not wait here for the lock, a task or the connection
                 // check: the launcher is asked at once and held (it opens its tunnel and reads
-                // nothing), and it tries the connection itself. The check can be stale by seconds,
-                // and those are the seconds a shortcut has with Cellular Data off.
+                // nothing), and it tries the connection itself. A failed port probe must not
+                // prevent this native reader from opening or keeping its own tunnel.
                 let asksHeld = self.always && (self.lockedOrDark || model.hasOpenInProcessSession)
                 if let refused = self.refusal(model), !(self.always && refused != .notPaired) {
                     if self.once || refused == .locked || refused == .notPaired { self.end(me, refused); return }
@@ -661,56 +637,6 @@ final class HistoryCapture: ObservableObject {
             self.end(me, .finished)
         }
     }
-
-    #if !targetEnvironment(simulator)
-    /// Keep a developer tunnel that is still carrying reads during a Wi-Fi-to-cellular handoff.
-    /// Without one, an on-iPhone pairing and an already mounted image allow a separate AX read.
-    private func canTryCellularReader(_ model: AppModel) -> Bool {
-        model.loopback.cellularOnly && (loopbackBlocked || !model.loopback.isWorking)
-            && model.mountedImageStandsIn && model.pairingTrouble == nil && !model.sessionOn
-    }
-
-    private func readCellularPage(_ model: AppModel, run me: Int) async -> Bool {
-        if cellularReadState == .idle { cellularReadState = .checking }
-        let only = listMode == .include ? Set(included.map { $0.lowercased() }) : nil
-        let excludedApps = listMode == .exclude ? excluded : []
-        let skip = Set((excludedApps + Self.overlays + Array(processes) + ["com.apple.springboard"]).map { $0.lowercased() })
-        let result = await cellularReader.read(allowed: only, excluded: skip)
-        guard run == me, enabled, !lockedOrDark, UIApplication.shared.isProtectedDataAvailable,
-              canTryCellularReader(model) else { return false }
-        switch result {
-        case .page(let page):
-            cellularReadState = .ready
-            resume()
-            lastReadAt = Date()
-            working()
-            guard !page.lines.isEmpty, page != lastCellularPage else { return false }
-            let kept = keep(["ok": true, "app": page.app, "title": page.title, "text": page.lines])
-            if kept { lastCellularPage = page }
-            return kept
-        case .skipped:
-            lastCellularPage = nil
-            return false
-        case .unavailable:
-            cellularReadState = .unavailable
-            hold(.noConnection, model: model)
-            return false
-        }
-    }
-
-    private func stopCellularReader() {
-        guard cellularReadState != .idle else { return }
-        cellularReadState = .idle
-        lastCellularPage = nil
-        cellularReader.stop()
-    }
-
-    private func preferCellularAfterTunnelFailure(_ model: AppModel) {
-        guard canTryCellularReader(model), !interrupted, !lockedOrDark else { return }
-        interrupted = true
-        HistoryBridge.cancel()
-    }
-    #endif
 
     /// The run waits: the status stays a running one, and the reason goes to the observing record.
     private func hold(_ why: Status, model: AppModel?) {
@@ -798,9 +724,6 @@ final class HistoryCapture: ObservableObject {
         guard me == run, isRunning else { return }
         run += 1
         HistoryBridge.cancel()
-        #if !targetEnvironment(simulator)
-        stopCellularReader()
-        #endif
         networkPageAnswered = false
         set(why)
         ends = nil
@@ -924,12 +847,7 @@ final class HistoryCapture: ObservableObject {
         if let event = line["event"] as? String {
             tunnelSaid(event, line)
             if event == "open" || event == "alive" { observeLoopback(connected: true, model: model) }
-            if event == "lost" {
-                observeLoopback(connected: false, model: model)
-                #if !targetEnvironment(simulator)
-                preferCellularAfterTunnelFailure(model)
-                #endif
-            }
+            if event == "lost" { observeLoopback(connected: false, model: model) }
             return
         }
         // The tunnel is open: a read came through, or a held run says so.
@@ -938,9 +856,6 @@ final class HistoryCapture: ObservableObject {
             observeLoopback(connected: true, model: model)
         } else if line["tunnel"] as? Bool == false {
             observeLoopback(connected: false, model: model)
-            #if !targetEnvironment(simulator)
-            preferCellularAfterTunnelFailure(model)
-            #endif
         }
         if let error = line["error"] as? String { lastFailure = error }
         if paused {
@@ -986,7 +901,13 @@ final class HistoryCapture: ObservableObject {
             say((line["tunnel"] as? Bool == false ? "no tunnel: " : "read failed: ") + Self.brief(error))
             if tracksDisconnect(model) { failing() }
         }
-        if keep(read), once { end(me, .finished) }
+        if keep(read) {
+            if !loggedNativeRecord {
+                loggedNativeRecord = true
+                Self.nativeHistoryLog.notice("Native history recorded an authorized page (cellular only: \(model.loopback.cellularOnly, privacy: .public))")
+            }
+            if once { end(me, .finished) }
+        }
     }
 
     /// Keeps a read of the launcher's when the app lists allow it. Returns whether it was kept.
@@ -1164,56 +1085,6 @@ private final class SimulatorScreenXML: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
         if skipDepth > 0 { skipDepth -= 1 }
-    }
-}
-#endif
-
-#if !targetEnvironment(simulator)
-/// Serializes screen reads and owns the quiet developer session used by the fallback.
-private final class CellularHistoryReader: @unchecked Sendable {
-    struct Page: Equatable, Sendable {
-        let app: String
-        let title: String
-        let lines: [String]
-    }
-
-    enum Result: Sendable {
-        case page(Page), skipped, unavailable
-    }
-
-    private let queue = DispatchQueue(label: "xiavis.cellular-history", qos: .utility)
-    private var generation: UInt64?
-
-    func read(allowed: Set<String>?, excluded: Set<String>) async -> Result {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                let observation = PKInProcess.shared().historyPage(allowed: allowed, excluded: excluded)
-                if let token = observation["owned_generation"] as? NSNumber { self.generation = token.uint64Value }
-                switch observation["state"] as? String {
-                case "page":
-                    guard let app = observation["app"] as? String, !app.isEmpty else {
-                        continuation.resume(returning: .unavailable)
-                        return
-                    }
-                    let title = observation["title"] as? String ?? ""
-                    let lines = (observation["text"] as? String ?? "").split(separator: "\n").map(String.init)
-                    continuation.resume(returning: .page(Page(app: app, title: title, lines: lines)))
-                case "skipped", "paused":
-                    continuation.resume(returning: .skipped)
-                default:
-                    continuation.resume(returning: .unavailable)
-                }
-            }
-        }
-    }
-
-    func stop() {
-        queue.async {
-            if let generation = self.generation {
-                self.generation = nil
-                PKInProcess.shared().releaseHistorySession(generation)
-            }
-        }
     }
 }
 #endif

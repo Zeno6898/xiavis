@@ -105,12 +105,6 @@ FOUNDATION_EXPORT CGPoint PKWorkspaceLauncherPoint(NSDictionary<NSString *, NSAr
 /// Whether the screen can be read from here: the front app (accessibility), its element tree, and a
 /// screenshot, each timed. Keys per part: *_ok, *_seconds, *_error, and counts.
 - (NSDictionary<NSString *, id> *)readProbe;
-/// Read an authorized foreground page from the mounted image without enabling Automation Mode.
-- (NSDictionary<NSString *, id> *)historyPageForApps:(nullable NSSet<NSString *> *)allowed
-                                             excluded:(NSSet<NSString *> *)excluded
-    NS_SWIFT_NAME(historyPage(allowed:excluded:));
-/// Release only the idle session opened by the history reader, never an automation session.
-- (void)releaseHistorySession:(uint64_t)generation;
 /// A picture of the main screen (a JPEG through XCTest's quality API where it exists, else a PNG), or nil and why.
 - (nullable NSData *)screenshot:(NSString *_Nullable *_Nullable)code;
 /// The same; with `refreshViewport` NO the picture and nothing more: no lookup of the app in front for

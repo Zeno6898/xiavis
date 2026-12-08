@@ -80,17 +80,8 @@ struct HistoryPage: View {
         if let held = capture.held, held != .noConnection {
             return AppLocalization.text(LocalizedStringResource(String.LocalizationValue(HistoryNames.status(held))))
         }
-        switch capture.cellularReadState {
-        case .ready: return "蜂窝读屏已连通"
-        case .checking: return "正在检查蜂窝读屏"
-        case .unavailable: return "蜂窝读屏暂不可用，正在重试"
-        case .idle: break
-        }
         if capture.networkPageAnswered { return "正在读取页面" }
-        if model.loopback.cellularOnly && !model.loopback.isWorking && !AppModel.localDDIMounted {
-            return "开发镜像未挂载，请先连接 Wi-Fi 挂载一次"
-        }
-        if !model.loopback.isWorking { return "读屏等待本地连接" }
+        if capture.held == .noConnection || !model.loopback.isWorking { return "读屏等待原生连接" }
         return "本地端口已响应，正在等待读屏"
     }
 
@@ -112,8 +103,8 @@ struct HistoryPage: View {
                 if asSenses {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(verbatim: readStatus)
-                        if capture.enabled, capture.cellularReadState != .ready, !capture.networkPageAnswered,
-                           (!model.loopback.isWorking || model.pairingPath == nil || model.pairingTrouble != nil),
+                        if capture.enabled, !capture.networkPageAnswered,
+                           (capture.held == .noConnection || !model.loopback.isWorking || model.pairingPath == nil || model.pairingTrouble != nil),
                            let url = URL(string: "xiaminger://connection") {
                             Button("打开本地连接") { openURL(url) }
                         }
