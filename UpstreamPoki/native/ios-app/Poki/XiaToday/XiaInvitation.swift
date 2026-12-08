@@ -116,7 +116,7 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
             let before = matches(period, in: prefix).last.flatMap { Range($0.range, in: prefix).map { String(prefix[$0]) } }
             let after = matches(#"^\s*(?:sáng|trưa|chiều|tối)(?!\p{L})"#, in: suffix).first
                 .flatMap { Range($0.range, in: suffix).map { String(suffix[$0]).trimmingCharacters(in: .whitespaces) } }
-            let period = after ?? before
+            let period = (after ?? before)?.lowercased()
             let afternoon = period.map { part in ["下午", "傍晚", "晚上", "今晚", "明晚", "chiều", "tối"].contains { part.contains($0) } } ?? false
             let morning = period.map { part in ["凌晨", "早上", "上午", "sáng"].contains { part.contains($0) } } ?? false
             let noon = period.map { part in ["中午", "trưa"].contains { part.contains($0) } } ?? false
