@@ -80,7 +80,11 @@ struct HistoryPage: View {
         if let held = capture.held, held != .noConnection {
             return AppLocalization.text(LocalizedStringResource(String.LocalizationValue(HistoryNames.status(held))))
         }
-        if capture.networkPageAnswered { return "正在读取页面" }
+        switch capture.nativeReadState {
+        case .connected: return "原生读屏已连通"
+        case .findingForeground: return "已连接，正在识别前台 App"
+        case .waiting: break
+        }
         if capture.held == .noConnection || !model.loopback.isWorking { return "读屏等待原生连接" }
         return "本地端口已响应，正在等待读屏"
     }
@@ -103,10 +107,14 @@ struct HistoryPage: View {
                 if asSenses {
                     VStack(alignment: .leading, spacing: 7) {
                         Text(verbatim: readStatus)
-                        if capture.enabled, !capture.networkPageAnswered,
+                        if capture.enabled, capture.nativeReadState == .waiting,
                            (capture.held == .noConnection || !model.loopback.isWorking || model.pairingPath == nil || model.pairingTrouble != nil),
                            let url = URL(string: "xiaminger://connection") {
                             Button("打开本地连接") { openURL(url) }
+                        }
+                        if let saved = capture.lastKept, capture.enabled {
+                            Text("最近保存页面 \(saved.formatted(date: .omitted, time: .shortened))")
+                                .foregroundStyle(.secondary)
                         }
                         Text("收通知依照各 App 的快捷指令授权。")
                             .foregroundStyle(.secondary)

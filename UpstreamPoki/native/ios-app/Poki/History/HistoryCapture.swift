@@ -170,7 +170,9 @@ final class HistoryCapture: ObservableObject {
     /// When the launcher last opened a tunnel, as its own line says: a new tunnel, not a held one.
     private(set) var lastOpenedAt: Date?
     private var loopbackBlocked = false
-    @Published private(set) var networkPageAnswered = false
+    enum NativeReadState: Equatable { case waiting, findingForeground, connected }
+    @Published private(set) var nativeReadState: NativeReadState = .waiting
+    private var lastScreenSignal: String?
     private var loggedNativeRecord = false
     private static let nativeHistoryLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "xiavis", category: "ScreenHistory")
 
@@ -190,7 +192,7 @@ final class HistoryCapture: ObservableObject {
             model.loopbackRecovery.connectionRestored(for: .screenHistory)
             return
         }
-        networkPageAnswered = false
+        nativeReadState = .waiting
         guard !loopbackBlocked else { return }
         loopbackBlocked = true
         recoverLoopbackIfNeeded(model)
@@ -458,6 +460,14 @@ final class HistoryCapture: ObservableObject {
 
     private var lockedOrDark: Bool { state(lockToken) || state(screenToken) }
 
+    private func noteScreenSignal() {
+        guard enabled else { return }
+        let signal = "screen guard: lock=\(state(lockToken)) blanked=\(state(screenToken))"
+        guard lastScreenSignal != signal else { return }
+        lastScreenSignal = signal
+        AppLog.shared.add("history", signal)
+    }
+
     /// Whether reads of this app are kept, by the list the owner chose.
     func keeps(_ app: String) -> Bool {
         guard XiaHistoryPolicy.valid(app) else { return false }
@@ -528,7 +538,7 @@ final class HistoryCapture: ObservableObject {
         held = nil
         failingSince = nil
         notified = false
-        networkPageAnswered = false
+        nativeReadState = .waiting
         loggedNativeRecord = false
         tally = Tally()
         hintsSaid = []
@@ -561,7 +571,10 @@ final class HistoryCapture: ObservableObject {
         ends = always ? nil : until
         #if !targetEnvironment(simulator)
         let screen = UIScreen.main.bounds
-        let points = [0.5, 0.3, 0.7, 0.15].map { [Double(screen.midX), Double(screen.height) * $0] }
+        let centerPoints = [0.5, 0.3, 0.7, 0.15].map { [Double(screen.midX), Double(screen.minY) + Double(screen.height) * $0] }
+        // On a wide screen the center may be outside either visible app.
+        let sidePoints = [0.25, 0.75].map { [Double(screen.minX) + Double(screen.width) * $0, Double(screen.midY)] }
+        let points = centerPoints + sidePoints
         #endif
         Task {
             if wait > 0 { try? await Task.sleep(for: .seconds(wait)) }
@@ -724,7 +737,7 @@ final class HistoryCapture: ObservableObject {
         guard me == run, isRunning else { return }
         run += 1
         HistoryBridge.cancel()
-        networkPageAnswered = false
+        nativeReadState = .waiting
         set(why)
         ends = nil
         held = nil
@@ -747,6 +760,7 @@ final class HistoryCapture: ObservableObject {
             // notify_register_dispatch delivers on DispatchQueue.main.
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.noteScreenSignal()
                 if self.lockedOrDark {
                     self.deviceLockChanged()
                 } else {
@@ -766,6 +780,7 @@ final class HistoryCapture: ObservableObject {
         if screenToken == NOTIFY_TOKEN_INVALID {
             notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &screenToken, DispatchQueue.main, changed)
         }
+        noteScreenSignal()
         deviceLockChanged()
     }
 
@@ -885,11 +900,12 @@ final class HistoryCapture: ObservableObject {
             // A look that read no screen (the same app as a moment ago, or one that is left out)
             // shows the connection open as well as a read does.
             lastReadAt = Date()
-            networkPageAnswered = true
+            nativeReadState = .connected
             sayCount()
             working()
             count(line)
         } else if error.contains("no point of the screen") {
+            nativeReadState = line["tunnel"] as? Bool == true ? .findingForeground : .waiting
             // The connection answered and found no app at the points read (a system screen over
             // the app, the Home Screen mid-swipe), or the hit tests got no answer. Neither is a
             // lost connection, and the launcher reopens what it must by itself: no notice for it.
@@ -897,7 +913,7 @@ final class HistoryCapture: ObservableObject {
         } else {
             // The same reason is said once and counted, whatever the network: a try with no
             // tunnel comes five times a second around a change of network.
-            networkPageAnswered = false
+            nativeReadState = .waiting
             say((line["tunnel"] as? Bool == false ? "no tunnel: " : "read failed: ") + Self.brief(error))
             if tracksDisconnect(model) { failing() }
         }

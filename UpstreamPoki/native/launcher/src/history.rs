@@ -252,6 +252,8 @@ const SUBSCRIBE_TRIES: u32 = 3;
 /// connection that comes back is found again soon.
 const RETRY: Duration = Duration::from_secs(5);
 const FAILING_MAX: Duration = Duration::from_secs(30);
+/// An empty hit test is not proof that an unlocked screen will stay empty.
+const FOREGROUND_RETRY_MAX: Duration = Duration::from_secs(15);
 
 /// The wait after `slow` rounds in a row that brought nothing new.
 fn paced(interval: Duration, slow: u32, max: Duration) -> Duration {
@@ -393,6 +395,15 @@ fn due(waited: Duration, waits: &Waits, hint: &Hint) -> Option<Why> {
             (waited >= wait && (!moves.moving || waited >= wait + HOLD)).then_some(Why::Pace)
         }
     }
+}
+
+/// Recover a missed foreground without applying the idle pace of an already identified app.
+fn due_after_foreground_miss(waited: Duration, interval: Duration, misses: u32, hint: Option<&Hint>) -> Option<Why> {
+    if hint.is_some_and(|hint| hint.shown == Shown::App && hint.changed.is_some_and(|age| age >= ARRIVE)) {
+        return Some(Why::Arrived);
+    }
+    let wait = paced(RETRY.min(interval), misses.saturating_sub(1), FOREGROUND_RETRY_MAX.min(interval));
+    (waited >= wait).then_some(Why::Blind)
 }
 
 /// The phone's notices of app states and its frame counts (`ax::front`), kept going on the run's
@@ -1051,6 +1062,7 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
         // waits than this one, and the hints choose among them.
         let blind;
         let mut waits = None;
+        let mut missed_foreground = false;
         let mut read = false;
         match result {
             Ok(Round::Held) => continue,
@@ -1170,9 +1182,10 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
                 steady = 0;
                 last_pid = None;
                 if no_app {
-                    idle += 1;
+                    missed_foreground = true;
+                    idle = idle.saturating_add(1);
                     unsubscribed = 0;
-                    blind = paced(interval, idle, IDLE_MAX);
+                    blind = interval;
                 } else {
                     failing += 1;
                     blind = paced(RETRY, failing, FAILING_MAX);
@@ -1231,6 +1244,17 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
                                 reread = reread.min(reread_after(0, last_snapshot));
                             }
                             Why::Pace | Why::Safety | Why::Blind => {}
+                        }
+                        next = Some(reason);
+                        break;
+                    }
+                }
+                None if missed_foreground && device.is_some() => {
+                    let hint = hinted.then(|| hints.hint(&emit));
+                    if let Some(reason) = due_after_foreground_miss(asked.elapsed(), blind, idle, hint.as_ref()) {
+                        if reason == Why::Arrived {
+                            arrived = true;
+                            reread = reread.min(RETURN);
                         }
                         next = Some(reason);
                         break;
@@ -1719,6 +1743,21 @@ mod tests {
         assert_eq!(due(seconds(59), &left_out, &frames(false, true)), None);
         assert_eq!(due(seconds(1799), &left_out, &frames(false, true)), None);
         assert_eq!(due(seconds(1800), &left_out, &frames(false, true)), Some(Why::Safety));
+    }
+
+    #[test]
+    fn an_unidentified_foreground_retries_promptly_until_it_can_be_seen() {
+        let interval = Duration::from_secs(15);
+        assert_eq!(due_after_foreground_miss(Duration::from_secs(4), interval, 1, None), None);
+        assert_eq!(due_after_foreground_miss(Duration::from_secs(5), interval, 1, None), Some(Why::Blind));
+        assert_eq!(due_after_foreground_miss(Duration::from_secs(9), interval, 2, None), None);
+        assert_eq!(due_after_foreground_miss(Duration::from_secs(10), interval, 2, None), Some(Why::Blind));
+        assert_eq!(due_after_foreground_miss(Duration::from_secs(14), interval, 20, None), None);
+        assert_eq!(due_after_foreground_miss(interval, interval, 20, None), Some(Why::Blind));
+        let fresh = Hint { shown: Shown::App, changed: Some(ARRIVE), moves: None };
+        assert_eq!(due_after_foreground_miss(ARRIVE, interval, 20, Some(&fresh)), Some(Why::Arrived));
+        let old = Hint { changed: None, ..fresh };
+        assert_eq!(due_after_foreground_miss(ARRIVE, interval, 20, Some(&old)), None);
     }
 
     #[test]
