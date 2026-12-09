@@ -116,8 +116,12 @@ struct HistoryPage: View {
                             Text("最近保存页面 \(saved.formatted(date: .omitted, time: .shortened))")
                                 .foregroundStyle(.secondary)
                         }
-                        Text("收通知依照各 App 的快捷指令授权。")
-                            .foregroundStyle(.secondary)
+                        NavigationLink {
+                            XiaLocalSummaryPage()
+                        } label: {
+                            Label("本地摘要", systemImage: "text.alignleft")
+                        }
+                        .accessibilityIdentifier("senses.summaries")
                     }
                     .font(.footnote)
                     .frame(maxWidth: .infinity, alignment: .leading)

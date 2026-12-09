@@ -1,6 +1,7 @@
 // Draws the launch screen's word at 3x and its bear at 2x (see Poki/LaunchArt/README.md) and writes two PNGs.
 //   swift make-launch-art.swift <AlloRounded-Bold.ttf> <LaunchBear.png> <wordmark out.png> <bear out.png> <dark wordmark out.png>
-// The launch screen is drawn by iOS before Poki runs, so it cannot set Allo or a shadow itself: both are
+//   swift make-launch-art.swift --wordmark <AlloRounded-Bold.ttf> <wordmark out.png> <dark wordmark out.png>
+// The launch screen is drawn by iOS before xiavis runs, so it cannot set Allo or a shadow itself: both are
 // drawn here, at build time, from the design's values.
 import CoreGraphics
 import CoreText
@@ -8,20 +9,17 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// "Poki" over the light, in Allo Rounded Bold and a near-black ink: Medium read too light for a launch
-/// screen's word, so it is bold again, a little looser for balance (the owner, Nov 21 2026). Black read
-/// too heavy before it (Nov 21), and ExtraBold in 0x3A3C41 read as a grey label (Nov 20). The font file
-/// passed in must be this weight.
+/// The 132-by-64-point xiavis wordmark in the launch screen's two appearance colors.
 enum Word {
-  static let text = "Poki"
-  static let colour: UInt32 = 0x1C1D21
+  static let text = "xiavis"
+  static let colour: UInt32 = 0x133D42
   /// The same word for Dark Mode: the welcome's hello draws it over the dark home page (LaunchArt.on),
   /// where the light appearance's ink all but disappears.
-  static let darkColour: UInt32 = 0xF2F4F7
+  static let darkColour: UInt32 = 0xF9F2DB
   static let weight = "Bold"
-  static let size: CGFloat = 60
+  static let size: CGFloat = 48
   static let lineHeight: CGFloat = 64
-  /// Letter spacing in ems: -0.03 (1.8 points at 60), up from the design's -0.045 so the heavier
+  /// Letter spacing in ems. The wordmark fits inside the existing image frame so its rounded
   /// letters do not crowd.
   static let tracking: CGFloat = -0.03
   /// The picture's width, which LaunchScreen.storyboard holds the word to (132 by 64 points); the word
@@ -45,9 +43,17 @@ enum Bear {
 /// Pixels a point: the word at 3x, where its edges show; the bear at 2x (below).
 var scale: CGFloat = 3
 let args = CommandLine.arguments
-guard args.count == 6 else {
-  FileHandle.standardError.write("usage: make-launch-art.swift AlloRounded-Bold.ttf LaunchBear.png wordmark.png bear.png wordmark-dark.png\n".data(using: .utf8)!); exit(2)
+let wordmarkOnly = args.dropFirst().first == "--wordmark"
+guard args.count == (wordmarkOnly ? 5 : 6) else {
+  FileHandle.standardError.write("""
+  usage: make-launch-art.swift --wordmark AlloRounded-Bold.ttf wordmark.png wordmark-dark.png
+         make-launch-art.swift AlloRounded-Bold.ttf LaunchBear.png wordmark.png bear.png wordmark-dark.png
+
+  """.data(using: .utf8)!)
+  exit(2)
 }
+let fontPath = args[wordmarkOnly ? 2 : 1]
+let darkWordmarkPath = args[wordmarkOnly ? 4 : 5]
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
 
 func colour(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
@@ -70,21 +76,21 @@ func write(_ context: CGContext, _ path: String) {
 // line height, letter spacing after every letter, the last included, and a few points either side
 // for letters that reach past their advance.
 do {
-  guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(URL(fileURLWithPath: args[1]) as CFURL) as? [CTFontDescriptor],
-        let descriptor = descriptors.first else { FileHandle.standardError.write("cannot read \(args[1])\n".data(using: .utf8)!); exit(1) }
+  guard let descriptors = CTFontManagerCreateFontDescriptorsFromURL(URL(fileURLWithPath: fontPath) as CFURL) as? [CTFontDescriptor],
+        let descriptor = descriptors.first else { FileHandle.standardError.write("cannot read \(fontPath)\n".data(using: .utf8)!); exit(1) }
   let font = CTFontCreateWithFontDescriptor(descriptor, Word.size, nil)
   let style = CTFontCopyPostScriptName(font) as String
-  guard style.hasSuffix("-\(Word.weight)") else { FileHandle.standardError.write("\(args[1]) is \(style), not \(Word.weight)\n".data(using: .utf8)!); exit(1) }
+  guard style.hasSuffix("-\(Word.weight)") else { FileHandle.standardError.write("\(fontPath) is \(style), not \(Word.weight)\n".data(using: .utf8)!); exit(1) }
   let kern = Word.tracking * Word.size
-  for (ink, path) in [(Word.colour, args[3]), (Word.darkColour, args[5])] {
+  for (ink, path) in [(Word.colour, args[3]), (Word.darkColour, darkWordmarkPath)] {
     let line = CTLineCreateWithAttributedString(NSAttributedString(string: Word.text, attributes: [
       kCTFontAttributeName as NSAttributedString.Key: font,
       kCTKernAttributeName as NSAttributedString.Key: kern,
       kCTForegroundColorAttributeName as NSAttributedString.Key: colour(ink),
     ]))
     let advance = CTLineGetTypographicBounds(line, nil, nil, nil)
-    let side = max(8, (Word.width - advance) / 2)
-    let context = canvas(advance + 2 * side, Word.lineHeight)
+    let side = (Word.width - advance) / 2
+    let context = canvas(Word.width, Word.lineHeight)
     context.scaleBy(x: scale, y: scale)
     let ascent = CTFontGetAscent(font), descent = CTFontGetDescent(font)
     context.textPosition = CGPoint(x: side, y: (Word.lineHeight - ascent - descent) / 2 + descent)
@@ -97,6 +103,7 @@ do {
 // 1024 pixels wide, fewer than the 1254 a 418-point bear has at 3x, so 3x added pixels and no detail,
 // and made it the only launch picture over 4 MiB decoded (#530). iOS draws the launch screen before
 // Poki runs, with less room than an app.
+if wordmarkOnly { exit(0) }
 scale = 2
 do {
   guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: args[2]) as CFURL, nil),

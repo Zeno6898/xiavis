@@ -140,11 +140,11 @@ enum SetupStep: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
-        case .runner: "The helper app that taps and types for your agent. Poki starts it; you never open it."
-        case .developerMode: "为xiavis读取你授权的页面打开 iPhone 开发者服务。"
+        case .runner: "The helper app that taps and types for your agent. xiavis starts it; you never open it."
+        case .developerMode: "为 xiavis 读取你授权的页面打开 iPhone 开发者服务。"
         case .loopback: "使用手机本机连接，或选择兼容的 VPN。"
         case .pairing: Self.onDevicePairing ? "在手机上创建并保存设备配对。" : "在电脑上创建配对文件并导入。"
-        case .automation: Self.inProcess ? "Lets Poki use other apps." : "Lets Poki Runner use other apps."
+        case .automation: Self.inProcess ? "Lets xiavis use other apps." : "Lets Poki Runner use other apps."
         case .background: "让感知和已启用的中继在后台保持连接。"
         }
     }
@@ -154,7 +154,7 @@ enum SetupStep: String, CaseIterable, Identifiable {
         switch self {
         case .runner: "Install Poki Runner, then trust it: Settings > General > VPN & Device Management."
         case .developerMode: "Settings > Privacy & Security > Developer Mode. Turn it on, restart, then tap Turn On."
-        case .loopback: "In Poki's Setup, enable the local connection or choose an external connection."
+        case .loopback: "In xiavis's Setup, enable the local connection or choose an external connection."
         case .pairing: Self.onDevicePairing ? "在「设置 → 隐私与安全性 → 开发者模式」配对，输入当前页显示的代码。" : "从电脑导出配对文件，再从「文件」导入。"
         case .automation: "Settings > Developer > Enable UI Automation."
         case .background: "Set location to Always, and keep Live Activities on."

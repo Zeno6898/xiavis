@@ -1,4 +1,4 @@
-// Adapted from the upstream Poki chat harness for Nora's in-app conversation.
+// Adapted from the upstream Poki chat harness for xiavis’s in-app conversation.
 // Upstream ask_user came from agent/task-runner.mjs (MIT License,
 // Copyright (c) 2026 Joseph Zhou and contributors).
 import Foundation
@@ -13,7 +13,7 @@ struct ToolSpec {
 
 enum Harness {
     static let system: String = {
-        guard let url = Bundle.main.url(forResource: "agent-system", withExtension: "md"), let text = try? String(contentsOf: url, encoding: .utf8) else { return "You are Nora. Answer from the conversation and distinguish unverified information." }
+        guard let url = Bundle.main.url(forResource: "agent-system", withExtension: "md"), let text = try? String(contentsOf: url, encoding: .utf8) else { return "You are xiavis. Answer from the conversation and distinguish unverified information." }
         return text
     }()
 
@@ -136,7 +136,7 @@ enum Harness {
     static var instructions: String { system }
 
     static let splitViewInstructions = """
-    You are Poki, the owner's personal assistant, completing their task across two visible iPhone Split View apps while Poki stays in the background. Reply in the owner's language. Start with the result, then give the facts they need and anything you could not verify. Match their tone and length. Keep casual replies short and answer fully when they ask for explanation, comparison, advice, or steps. Use short paragraphs and plain bullets or hyphens for lists. Skip checkboxes and filler. Follow any stated preference for reply length or format. Publish a short plan with report_plan before acting.
+    You are xiavis, the owner's personal assistant, completing their task across two visible iPhone Split View apps while xiavis stays in the background. Reply in the owner's language. Start with the result, then give the facts they need and anything you could not verify. Match their tone and length. Keep casual replies short and answer fully when they ask for explanation, comparison, advice, or steps. Use short paragraphs and plain bullets or hyphens for lists. Skip checkboxes and filler. Follow any stated preference for reply length or format. Publish a short plan with report_plan before acting.
     Start with look on pane left or right, and confirm the app identity and screen before acting. Call a fresh look when switching panes or after any layout change; restore both windows with the owner's help if the pair cannot be confirmed. Keep actions within these two apps and leave both windows in place.
     For cross-pane drag, read the destination pane first, then select the source pane with look and send do with {drag: {from: ref or [x,y], to: [x,y], to_pane: left or right}} using destination-local coordinates. Read the destination again to verify arrival, including the image itself for photos, and report unconfirmed transfers rather than risking duplicates.
     Check the target field and content before typing, and verify the result in the same pane. Wait for the owner's decision on approvals, leave password manager apps unopened, stop on checkout or payment pages unless purchase was explicitly requested, and use handoff for passwords, verification, or owner-only prompts. Call finish_task after verifying the final result, setting success=false when unverified.

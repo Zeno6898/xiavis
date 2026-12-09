@@ -82,7 +82,8 @@ struct XiaHistoryFacts: Codable, Hashable, Sendable {
             if !topics.contains(invitation.kind) { topics.append(invitation.kind) }
             fields.append(Field(kind: "appointment_type", value: invitation.kind))
             fields.append(Field(kind: "appointment_time", value: invitation.timeText.trimmingCharacters(in: .whitespacesAndNewlines)))
-            fields.append(Field(kind: "appointment_place", value: invitation.place))
+            if let place = invitation.place { fields.append(Field(kind: "appointment_place", value: place)) }
+            if let address = invitation.address { fields.append(Field(kind: "appointment_address", value: address)) }
             if let dueAt = invitation.dueAt {
                 fields.append(Field(kind: "appointment_due_at", value: dueAt.ISO8601Format()))
             }

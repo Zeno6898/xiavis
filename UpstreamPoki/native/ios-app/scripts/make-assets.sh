@@ -99,8 +99,8 @@ LAUNCH_IMAGES="$HERE/Poki/LaunchImages"
 rm -rf "$LAUNCH_IMAGES"
 mkdir -p "$LAUNCH_IMAGES"
 cp "$LAUNCH/LaunchBackdrop.png" "$LAUNCH_IMAGES/LaunchBackdrop.png"
-cp "$BRAND/XiaWordmark.png" "$LAUNCH_IMAGES/LaunchWordmark@3x.png"
-cp "$BRAND/XiaWordmarkDark.png" "$LAUNCH_IMAGES/LaunchWordmarkDark@3x.png"
+swift "$HERE/scripts/make-launch-art.swift" --wordmark "$HERE/Shared/Fonts/AlloRounded-Bold.ttf" \
+  "$LAUNCH_IMAGES/LaunchWordmark@3x.png" "$LAUNCH_IMAGES/LaunchWordmarkDark@3x.png"
 sips -Z 360 "$MARK" --out "$LAUNCH_IMAGES/LaunchBear@2x.png" >/dev/null
 LAUNCH_GROUND='"red":"0xF5","green":"0xF7","blue":"0xFA"'
 LAUNCH_GROUND_DARK='"red":"0x05","green":"0x07","blue":"0x0D"'

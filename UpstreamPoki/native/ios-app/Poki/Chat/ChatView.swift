@@ -503,7 +503,7 @@ struct SetupIssueHint: Equatable {
     @MainActor static func first(model: AppModel) -> SetupIssueHint? {
         if !ModelKeys.hasUsableKey {
             return SetupIssueHint(
-                message: AppLocalization.text(LocalizedStringResource("Nora needs a model account before replying.")),
+                message: AppLocalization.text(LocalizedStringResource("xiavis needs a model account before replying.")),
                 link: AppLocalization.text(LocalizedStringResource("Add an Account ›")),
                 target: .model
             )
@@ -1024,7 +1024,7 @@ struct TypingBubble: View {
             .padding(.vertical, 19).padding(.horizontal, 20)
         }
         .pokiBubble(tail: true)
-        .accessibilityLabel(Text("Nora is typing"))
+        .accessibilityLabel(Text("xiavis is typing"))
     }
 }
 
@@ -1090,7 +1090,7 @@ struct MessageListHeader: View {
     var dark: Bool
     /// The model answering, under the name (the chat); nil on the voice page.
     var subtitle: String? = nil
-    var title: String = "Poki"
+    var title: String = XiaAppIdentity.name
     var back: (() -> Void)? = nil
     /// Settings › Models, for the menu's Add Model.
     var openModel: () -> Void = {}
@@ -1522,7 +1522,7 @@ struct ComposerInputView: View {
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("composer")) } action: { fieldFrame = $0 }
                             .overlay(alignment: .topLeading) {
                                 if input.isEmpty {
-                                    Text(dictation.on ? "Listening…" : answering ? "Type another answer" : attachments.isEmpty ? "Message Nora" : "Add a message")
+                                    Text(dictation.on ? "Listening…" : answering ? "Type another answer" : attachments.isEmpty ? "Message xiavis" : "Add a message")
                                         .foregroundStyle(Tint.homePlaceholder).lineLimit(1)
                                         .padding(.top, 6)
                                         .overlay(alignment: .leading) {
@@ -2081,10 +2081,10 @@ struct ComposerInputView: View {
                 .contentShape(.interaction, Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(running ? "Stop" : canSend ? "Send" : "Talk with Nora"))
+        .accessibilityLabel(Text(running ? "Stop" : canSend ? "Send" : "Talk to xiavis"))
         .accessibilityIdentifier("\(controlIdentifierPrefix).main")
         .accessibilityShowsLargeContentViewer {
-            Label(running ? "Stop" : canSend ? "Send" : "Talk with Nora",
+            Label(running ? "Stop" : canSend ? "Send" : "Talk to xiavis",
                   systemImage: running ? "stop.fill" : canSend ? "arrow.up" : "waveform")
         }
         .contextMenu {
@@ -2233,7 +2233,7 @@ struct LiveVoiceTranscript: View {
         if voice.isOn || !voice.lines.isEmpty {
             let lines = voice.lines
             VStack(spacing: 4) {
-                Label(voice.isOn ? LocalizedStringKey("Talk with Nora") : LocalizedStringKey("Voice conversation"), systemImage: "waveform")
+                Label(voice.isOn ? LocalizedStringKey("Talk to xiavis") : LocalizedStringKey("Voice conversation"), systemImage: "waveform")
                     .font(.allo(.caption, .medium)).foregroundStyle(ChatColor.secondary)
                     .padding(.top, 12).padding(.bottom, 4).frame(maxWidth: .infinity)
                 ForEach(Array(lines.enumerated()), id: \.element.id) { i, line in

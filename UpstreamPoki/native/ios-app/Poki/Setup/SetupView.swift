@@ -587,10 +587,10 @@ private struct PairingPage: View {
             Section { Button("Cancel Pairing", role: .destructive) { model.cancelPairing() } }
         case .advertising?:
             Section {
-                Label("等待系统设置，选择与 XiaMingEr 配对。", systemImage: "dot.radiowaves.left.and.right")
+                Label("等待系统设置，选择与 xiavis 配对。", systemImage: "dot.radiowaves.left.and.right")
                     .symbolEffect(.pulse, options: .repeating)
                 Label("Open **Settings › Privacy & Security › Developer Mode**.", systemImage: "1.circle").font(.allo(.subheadline))
-                Label("选择与 **XiaMingEr** 配对，输入xiavis显示的验证码。", systemImage: "2.circle").font(.allo(.subheadline))
+                Label("选择与 **xiavis** 配对，输入 xiavis 显示的验证码。", systemImage: "2.circle").font(.allo(.subheadline))
             }
             Section {
                 Button("Open Settings", systemImage: "gear") { openSettings(model, for: .pairing) }
@@ -620,8 +620,8 @@ private struct PairingPage: View {
             } else if SetupStep.onDevicePairing {
                 Section {
                     Label("Connect to Wi‑Fi and tap **Start Pairing**. Allow local network access when prompted.", systemImage: "1.circle").font(.allo(.subheadline))
-                    Label("在系统设置的 **隐私与安全性 › 开发者模式** 中选择与 **XiaMingEr** 配对。", systemImage: "2.circle").font(.allo(.subheadline))
-                    Label("输入xiavis显示的验证码。可以返回此页查看。", systemImage: "3.circle").font(.allo(.subheadline))
+                    Label("在系统设置的 **隐私与安全性 › 开发者模式** 中选择与 **xiavis** 配对。", systemImage: "2.circle").font(.allo(.subheadline))
+                    Label("输入 xiavis 显示的验证码。可以返回此页查看。", systemImage: "3.circle").font(.allo(.subheadline))
                 } header: {
                     Group {
      Text("How To") 
@@ -738,9 +738,9 @@ struct BackgroundPage: View {
         } footer: {
             Group {
                 if background.authorization != .notDetermined, !background.always {
-                    Text("Set Location to Always in Settings to finish this step. Poki never records your location.")
+                    Text("请在系统设置中将位置权限设为「始终」，以便在后台保持连接。地点和提醒在你启用后使用位置。")
                 } else {
-                    Text("Poki never records your location.")
+                    Text("xiavis 可利用位置权限保持后台连接。地点和提醒在你启用后使用位置。")
                 }
             }
             .settingsFooter()

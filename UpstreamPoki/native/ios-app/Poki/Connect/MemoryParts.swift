@@ -210,7 +210,7 @@ struct MemorySourceValue: View {
                     if let session = heard.session, let url = URL(string: "poki://session/\(session)") { openURL(url) }
                 } label: {
                     HStack(spacing: 4) {
-                        Text("\(heard.app.map(MemoryFormat.appName) ?? "Poki"), \(MemoryFormat.moment(heard.at))")
+                        Text("\(heard.app.map(MemoryFormat.appName) ?? XiaAppIdentity.name), \(MemoryFormat.moment(heard.at))")
                         Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold))
                     }
                     .font(.allo(.subheadline))

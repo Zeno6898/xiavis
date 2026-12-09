@@ -17,7 +17,7 @@ struct XiaTodayView: View {
     @State private var store = XiaTodayStore.shared
     @State private var lifecycle = XiaTodayLifecycle.shared
     @State private var adding = false
-    @State private var editing: XiaTodayItem?
+    @State private var selectedItem: XiaTodayItem?
     @State private var reviewing: XiaInvitation?
     @State private var confirmingInvitation: String?
     @State private var showingCompleted = false
@@ -76,7 +76,7 @@ struct XiaTodayView: View {
         .background(Tint.page.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { actions }
         .sheet(isPresented: $adding) { XiaTodayQuickAdd() }
-        .sheet(item: $editing) { item in XiaTodayQuickAdd(editing: item) }
+        .sheet(item: $selectedItem) { item in XiaTodayDetail(itemID: item.id) }
         .sheet(item: $reviewing) { invitation in XiaTodayQuickAdd(reviewing: invitation) }
         .alert("待办", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("好", role: .cancel) {}
@@ -146,16 +146,17 @@ struct XiaTodayView: View {
             Label("添加待办", systemImage: "plus").frame(maxWidth: .infinity)
         }
         .buttonStyle(.borderedProminent)
+        .accessibilityIdentifier("today.add")
     }
 
     private var pendingToday: [XiaTodayItem] {
         let end = Calendar.current.dateInterval(of: .day, for: .now)?.end ?? .now
-        return store.items.filter { !$0.isCompleted && ($0.dueAt ?? .distantPast) < end }.sorted(by: taskOrder)
+        return store.items.filter { !$0.isCompleted && ($0.placementDate ?? .distantPast) < end }.sorted(by: taskOrder)
     }
 
     private var upcoming: [XiaTodayItem] {
         let end = Calendar.current.dateInterval(of: .day, for: .now)?.end ?? .now
-        return store.items.filter { !$0.isCompleted && ($0.dueAt ?? .distantPast) >= end }.sorted(by: taskOrder)
+        return store.items.filter { !$0.isCompleted && ($0.placementDate ?? .distantPast) >= end }.sorted(by: taskOrder)
     }
 
     private var completed: [XiaTodayItem] {
@@ -163,8 +164,8 @@ struct XiaTodayView: View {
     }
 
     private func taskOrder(_ a: XiaTodayItem, _ b: XiaTodayItem) -> Bool {
-        let first = a.dueAt ?? .distantFuture
-        let second = b.dueAt ?? .distantFuture
+        let first = a.placementDate ?? .distantFuture
+        let second = b.placementDate ?? .distantFuture
         return first == second ? a.createdAt < b.createdAt : first < second
     }
 
@@ -179,28 +180,28 @@ struct XiaTodayView: View {
             ForEach(invitations) { invitation in
                 VStack(alignment: .leading, spacing: 8) {
                     Button { reviewing = invitation } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(invitation.title).font(.allo(.body, .medium)).foregroundStyle(.primary)
-                            Label(invitation.place, systemImage: "location")
-                            if let due = invitation.dueAt {
-                                Label(due.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                            } else {
-                                Label("\(invitation.timeText) · 日期或时段待核对", systemImage: "calendar")
-                            }
+                        HStack {
+                            Text(XiaTodayPresentation.headline(
+                                invitation.title,
+                                time: XiaTodayPresentation.timeLabel(
+                                    dueAt: invitation.dueAt, day: invitation.scheduleDay, wording: invitation.timeText
+                                ),
+                                unverified: invitation.scheduleDateUnverified
+                            ))
+                            .font(.allo(.body, .medium))
+                            .lineLimit(1)
+                            .foregroundStyle(.primary)
+                            Spacer(minLength: 8)
+                            Image(systemName: "chevron.right").foregroundStyle(.secondary)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     HStack(spacing: 12) {
-                        if let due = invitation.dueAt {
-                            Button("加入待办") { confirm(invitation, due: due) }
-                                .buttonStyle(.borderedProminent)
-                                .disabled(confirmingInvitation != nil)
-                        } else {
-                            Button("核对时间") { reviewing = invitation }
-                                .buttonStyle(.bordered)
-                        }
+                        Button("加入待办") { confirm(invitation) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(confirmingInvitation != nil)
                         Button("忽略") { update { try store.dismissInvitation(id: invitation.id) } }
                             .buttonStyle(.borderless)
                     }
@@ -212,16 +213,17 @@ struct XiaTodayView: View {
         }
     }
 
-    private func confirm(_ invitation: XiaInvitation, due: Date) {
+    private func confirm(_ invitation: XiaInvitation) {
         confirmingInvitation = invitation.id
         Task {
             defer { confirmingInvitation = nil }
             do {
-                try await XiaInvitationRefresh.confirm(invitation, title: invitation.title, dueAt: due)
-                await lifecycle.requestReminderAuthorization()
+                try await XiaInvitationRefresh.confirm(invitation, title: invitation.title, dueAt: invitation.dueAt)
+                if let due = invitation.dueAt, due > .now { await lifecycle.requestReminderAuthorization() }
             } catch { self.error = error.localizedDescription }
         }
     }
+
 
     private func taskCard(_ tasks: [XiaTodayItem]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -235,7 +237,9 @@ struct XiaTodayView: View {
     }
 
     private func taskRow(_ item: XiaTodayItem) -> some View {
-        HStack(alignment: .center, spacing: 3) {
+        let time = XiaTodayPresentation.timeLabel(dueAt: item.dueAt, day: item.scheduleDay, wording: item.scheduleText)
+        let headline = XiaTodayPresentation.headline(item.title, time: time, unverified: item.scheduleDateUnverified)
+        return HStack(alignment: .center, spacing: 3) {
             Button {
                 update {
                     try store.setCompleted(id: item.id, completed: !item.isCompleted)
@@ -251,42 +255,28 @@ struct XiaTodayView: View {
             .buttonStyle(.plain)
             .accessibilityLabel(item.isCompleted ? "重新打开 \(item.title)" : "完成 \(item.title)")
             Button {
-                editing = item
+                selectedItem = item
             } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.title)
+                HStack(spacing: 8) {
+                    Text(headline)
                         .font(.allo(.body, .medium))
+                        .lineLimit(1)
                         .strikethrough(item.isCompleted)
                         .foregroundStyle(item.isCompleted ? .secondary : .primary)
-                    if let due = item.dueAt {
-                        Label(due.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar")
-                            .font(.allo(.caption)).foregroundStyle(.secondary)
-                    }
-                    if let place = item.invitationPlace {
-                        Label(place, systemImage: "mappin").font(.allo(.caption)).foregroundStyle(.secondary)
-                    }
-                    if let id = item.placeID, let place = store.places.first(where: { $0.id == id }), place.label != item.invitationPlace {
-                        Label(place.label, systemImage: "location").font(.allo(.caption)).foregroundStyle(.secondary)
-                    }
-                    if let evidence = item.evidence {
-                        switch evidence {
-                        case .history(_, _, let at):
-                            Label("屏幕历史 · \(at.formatted(date: .abbreviated, time: .shortened))", systemImage: "rectangle.on.rectangle")
-                                .foregroundStyle(.secondary)
-                        case .notification(_, _, let at):
-                            Label("通知 · \(at.formatted(date: .abbreviated, time: .shortened))", systemImage: "bell")
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
                 }
-                .font(.allo(.caption))
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .padding(.trailing, 15)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityHint("编辑待办")
+            .accessibilityLabel(headline)
+            .accessibilityHint("查看待办详情")
+
             .contextMenu {
                 if !item.isCompleted, item.reminderEnabled, item.dueAt != nil || item.placeID != nil {
                     Button("以后别提醒", systemImage: "bell.slash") {
@@ -308,11 +298,18 @@ struct XiaTodayView: View {
 
 @MainActor
 struct XiaTodayQuickAdd: View {
+    private enum ScheduleOption: Hashable {
+        case automatic, recorded, today, tonight, tomorrow, precise, unspecified
+    }
+
     @Environment(\.dismiss) private var dismiss
     @FocusState private var focused: Bool
     @State private var title: String
-    @State private var date = Date.now.addingTimeInterval(3600)
-    @State private var timed = false
+    @State private var scheduleChoice: ScheduleOption
+    @State private var date: Date
+    @State private var venue: String
+    @State private var address: String
+    @State private var note: String
     @State private var placeID: UUID?
     @State private var error: String?
     @State private var dictation: Dictation?
@@ -324,22 +321,29 @@ struct XiaTodayQuickAdd: View {
     private let invitation: XiaInvitation?
     private let evidence: XiaTodayEvidence?
     private let editing: XiaTodayItem?
-    private let store = XiaTodayStore.shared
+    @State private var store = XiaTodayStore.shared
     private let lifecycle = XiaTodayLifecycle.shared
 
     init(suggestedTitle: String = "", evidence: XiaTodayEvidence? = nil) {
         _title = State(initialValue: suggestedTitle)
+        _scheduleChoice = State(initialValue: .automatic)
+        _date = State(initialValue: Date.now.addingTimeInterval(3600))
+        _venue = State(initialValue: "")
+        _address = State(initialValue: "")
+        _note = State(initialValue: "")
         self.evidence = evidence
-        self.invitation = nil
+        invitation = nil
         editing = nil
     }
 
     init(reviewing invitation: XiaInvitation) {
         _title = State(initialValue: invitation.title)
-        if let due = invitation.dueAt {
-            _date = State(initialValue: due)
-            _timed = State(initialValue: true)
-        }
+        _scheduleChoice = State(initialValue: invitation.dueAt != nil ? .precise :
+            (invitation.scheduleDay != nil || !invitation.timeText.isEmpty ? .recorded : .unspecified))
+        _date = State(initialValue: invitation.dueAt ?? Self.initialTime(on: invitation.scheduleDay))
+        _venue = State(initialValue: invitation.place ?? "")
+        _address = State(initialValue: invitation.address ?? "")
+        _note = State(initialValue: "")
         evidence = invitation.evidence
         self.invitation = invitation
         editing = nil
@@ -347,6 +351,12 @@ struct XiaTodayQuickAdd: View {
 
     init(editing item: XiaTodayItem) {
         _title = State(initialValue: item.title)
+        _scheduleChoice = State(initialValue: Self.scheduleOption(for: item))
+        _date = State(initialValue: item.dueAt ?? Self.initialTime(on: item.scheduleDay))
+        _venue = State(initialValue: item.invitationPlace ?? "")
+        _address = State(initialValue: item.address ?? "")
+        _note = State(initialValue: item.note ?? "")
+        _placeID = State(initialValue: item.placeID)
         evidence = item.evidence
         invitation = nil
         editing = item
@@ -358,7 +368,9 @@ struct XiaTodayQuickAdd: View {
                 Section {
                     HStack(alignment: .top, spacing: 8) {
                         TextField("要做什么？", text: $title, axis: .vertical)
-                            .focused($focused).lineLimit(2...5)
+                            .focused($focused)
+                            .lineLimit(2...5)
+                            .accessibilityIdentifier("today.quick-add.title")
                         Button(listening ? "结束听写" : "听写", systemImage: listening ? "stop.circle.fill" : "mic") {
                             toggleDictation()
                         }
@@ -367,54 +379,45 @@ struct XiaTodayQuickAdd: View {
                         .disabled(startingSpeech)
                     }
                 }
-                if let place = editing?.invitationPlace ?? invitation?.place {
-                    Section {
-                        Label(place, systemImage: "mappin")
-                        if let invitation, invitation.dueAt == nil {
-                            Text("消息写的是「\(invitation.timeText)」。请设置确认后的日期和时间。")
-                                .font(.allo(.footnote)).foregroundStyle(.secondary)
+                Section("时间") {
+                    Picker("安排", selection: $scheduleChoice) {
+                        if editing == nil && invitation == nil {
+                            Text("从标题识别").tag(ScheduleOption.automatic)
                         }
+                        if let label = recordedLabel {
+                            Text("保留 \(label)").tag(ScheduleOption.recorded)
+                        }
+                        Text("今天").tag(ScheduleOption.today)
+                        Text("今晚").tag(ScheduleOption.tonight)
+                        Text("明天").tag(ScheduleOption.tomorrow)
+                        Text("具体时间").tag(ScheduleOption.precise)
+                        Text("未安排").tag(ScheduleOption.unspecified)
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("today.quick-add.schedule")
+                    if scheduleChoice == .precise {
+                        DatePicker("日期和时间", selection: $date, displayedComponents: [.date, .hourAndMinute])
+                    } else if scheduleChoice == .automatic,
+                              let label = XiaTodayPresentation.timeLabel(dueAt: nil, day: schedule.day, wording: schedule.text) {
+                        LabeledContent("识别到", value: label)
                     }
                 }
-                if let item = editing {
-                    if item.dueAt != nil || item.placeID != nil {
-                        Section("提醒") {
-                            if let dueAt = item.dueAt {
-                                Text(dueAt, format: .dateTime.month().day().hour().minute())
-                            }
-                            if let id = item.placeID, let place = store.places.first(where: { $0.id == id }) {
-                                Label(place.label, systemImage: "location")
-                            }
-                            if !item.isCompleted, item.reminderEnabled {
-                                Button("停止提醒", systemImage: "bell.slash") {
-                                    do {
-                                        try store.stopReminding(id: item.id)
-                                        lifecycle.cancelReminder(id: item.id)
-                                    } catch { self.error = error.localizedDescription }
-                                }
-                                .disabled(store.items.first(where: { $0.id == item.id })?.reminderEnabled != true)
-                            }
-                        }
-                    }
-                } else {
-                    Section {
-                        Toggle("定时提醒", isOn: $timed)
-                        if timed {
-                            DatePicker("提醒时间", selection: $date, in: .now..., displayedComponents: [.date, .hourAndMinute])
-                        } else if invitation == nil, let proposed = XiaTodayInput.proposedDate(in: title) {
-                            Button {
-                                date = proposed
-                                timed = true
-                            } label: { Label(proposed.formatted(date: .abbreviated, time: .shortened), systemImage: "calendar.badge.plus") }
-                        }
+                Section("地点") {
+                    TextField("餐馆或地点名称", text: $venue)
+                    TextField("地址", text: $address)
+                    if !store.places.isEmpty || placeID != nil {
                         Picker("到达提醒", selection: $placeID) {
                             Text("无").tag(nil as UUID?)
                             ForEach(store.places) { place in Text(place.label).tag(Optional(place.id)) }
-                        }
-                        if placeID == nil, let proposed = store.places.first(where: { title.contains($0.label) }) {
-                            Button("到达 \(proposed.label) 时提醒", systemImage: "location") { placeID = proposed.id }
+                            if let placeID, !store.places.contains(where: { $0.id == placeID }) {
+                                Text("地点已移除").tag(Optional(placeID))
+                            }
                         }
                     }
+                }
+                Section("备注") {
+                    TextField("补充信息", text: $note, axis: .vertical)
+                        .lineLimit(2...5)
                 }
                 if let error { Text(error).foregroundStyle(.secondary) }
             }
@@ -424,47 +427,135 @@ struct XiaTodayQuickAdd: View {
                 ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(editing == nil ? "添加" : "保存", action: save)
-                        .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || startingSpeech || savingInvitation || (invitation != nil && !timed))
+                        .accessibilityIdentifier("today.quick-add.save")
+                        .disabled(clean(title) == nil || startingSpeech || savingInvitation)
                 }
             }
         }
         .task { if title.isEmpty { focused = true } }
+        .onChange(of: scheduleChoice) { old, new in
+            if new == .precise, old != .precise, let day = day(for: old) {
+                date = Self.initialTime(on: day)
+            }
+        }
         .onDisappear {
             speechTask?.cancel()
             dictation?.cancel()
         }
     }
 
-    private func save() {
-        if let editing {
-            do {
-                try store.rename(id: editing.id, title: title)
-                dismiss()
-            } catch { self.error = error.localizedDescription }
-            return
+    private var recordedDay: Date? { editing?.scheduleDay ?? invitation?.scheduleDay }
+    private var recordedText: String? { clean(editing?.scheduleText ?? invitation?.timeText ?? "") }
+
+    private var recordedLabel: String? {
+        XiaTodayPresentation.timeLabel(dueAt: nil, day: recordedDay, wording: recordedText)
+    }
+
+    private var schedule: (dueAt: Date?, day: Date?, text: String?) {
+        switch scheduleChoice {
+        case .automatic:
+            let inferred = XiaInvitation.manualSchedule(in: title)
+            return (nil, inferred.day, inferred.text)
+        case .recorded:
+            return (nil, recordedDay, recordedText)
+        case .today:
+            return (nil, day(for: .today), "今天")
+        case .tonight:
+            return (nil, day(for: .tonight), "今晚")
+        case .tomorrow:
+            return (nil, day(for: .tomorrow), "明天")
+        case .precise:
+            return (date, nil, date == (editing?.dueAt ?? invitation?.dueAt) ? recordedText : nil)
+        case .unspecified:
+            return (nil, nil, nil)
         }
-        if timed, date <= .now {
+    }
+
+    private static func scheduleOption(for item: XiaTodayItem) -> ScheduleOption {
+        if item.dueAt != nil { return .precise }
+        if item.scheduleDay != nil || item.scheduleText != nil { return .recorded }
+        return .unspecified
+    }
+
+    private static func initialTime(on day: Date?) -> Date {
+        let nextHour = Date.now.addingTimeInterval(3600)
+        guard let day, let time = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day) else {
+            return nextHour
+        }
+        return max(time, nextHour)
+    }
+
+    private func day(for option: ScheduleOption) -> Date? {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        switch option {
+        case .automatic: return XiaInvitation.manualSchedule(in: title).day
+        case .recorded: return recordedDay
+        case .today, .tonight: return today
+        case .tomorrow: return calendar.date(byAdding: .day, value: 1, to: today)
+        case .precise, .unspecified: return nil
+        }
+    }
+
+    private func clean(_ value: String) -> String? {
+        let value = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    private func save() {
+        guard let title = clean(title) else { return }
+        let plan = schedule
+        let previousDue = editing?.dueAt ?? invitation?.dueAt
+        if let due = plan.dueAt, due != previousDue, due <= .now {
             error = "请选择未来的提醒时间。"
             return
         }
+        let venue = clean(venue)
+        let address = clean(address)
+        let note = clean(note)
+        let wantsReminder = plan.dueAt.map { $0 > .now } == true || placeID != nil
+        if let editing {
+            let coordinates = venue == editing.invitationPlace && address == editing.address ? editing.coordinates : nil
+            let changedReminder = editing.dueAt != plan.dueAt || editing.placeID != placeID
+            do {
+                try store.updateItem(
+                    id: editing.id, title: title, dueAt: plan.dueAt, scheduleDay: plan.day, scheduleText: plan.text,
+                    invitationPlace: venue, address: address, coordinates: coordinates, note: note, placeID: placeID
+                )
+                dismiss()
+                if changedReminder {
+                    lifecycle.cancelReminder(id: editing.id)
+                    if wantsReminder, let updated = store.items.first(where: { $0.id == editing.id }),
+                       updated.reminderEnabled, !updated.isCompleted {
+                        Task { await lifecycle.requestReminderAuthorization() }
+                    }
+                }
+            } catch { self.error = error.localizedDescription }
+            return
+        }
+
+        let details = XiaTodayDetails(
+            scheduleDay: plan.day, scheduleText: plan.text, invitationPlace: venue, address: address, note: note
+        )
         if let invitation {
             savingInvitation = true
             Task {
                 defer { savingInvitation = false }
                 do {
-                    try await XiaInvitationRefresh.confirm(invitation, title: title, dueAt: date, placeID: placeID)
+                    try await XiaInvitationRefresh.confirm(invitation, title: title, dueAt: plan.dueAt, placeID: placeID, details: details)
                     dismiss()
-                    await lifecycle.requestReminderAuthorization()
+                    if wantsReminder { await lifecycle.requestReminderAuthorization() }
                 } catch { self.error = error.localizedDescription }
             }
             return
         }
         do {
-            try store.add(title: title, dueAt: timed ? date : nil, placeID: placeID, evidence: evidence)
+            try store.add(title: title, dueAt: plan.dueAt, placeID: placeID, evidence: evidence, details: details)
             dismiss()
-            if timed || placeID != nil { Task { await lifecycle.requestReminderAuthorization() } }
+            if wantsReminder { Task { await lifecycle.requestReminderAuthorization() } }
         } catch { self.error = error.localizedDescription }
     }
+
 
     private func toggleDictation() {
         if let dictation, listening {
@@ -499,39 +590,5 @@ struct XiaTodayQuickAdd: View {
                 error = nil
             } catch { self.error = error.localizedDescription }
         }
-    }
-}
-
-enum XiaTodayInput {
-    static func proposedDate(in title: String, now: Date = .now, calendar: Calendar = .current) -> Date? {
-        for (word, offset) in [("今天", 0), ("明天", 1), ("后天", 2)] {
-            guard let range = title.range(of: word) else { continue }
-            let following = String(title[range.upperBound...].prefix(12))
-            if let day = calendar.date(byAdding: .day, value: offset, to: now),
-               let clock = clock(in: following),
-               let date = calendar.date(bySettingHour: clock.hour, minute: clock.minute, second: 0, of: day),
-               date > now { return date }
-        }
-        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.date.rawValue) else { return nil }
-        let range = NSRange(title.startIndex..., in: title)
-        guard let match = detector.firstMatch(in: title, range: range), let date = match.date, date > now else { return nil }
-        let pieces = calendar.dateComponents([.hour, .minute], from: date)
-        return pieces.hour == 0 && pieces.minute == 0 ? nil : date
-    }
-
-    private static func clock(in text: String) -> (hour: Int, minute: Int)? {
-        let periods = [("凌晨", 6), ("早上", 9), ("上午", 9), ("中午", 12), ("下午", 15), ("傍晚", 18), ("晚上", 19)]
-        let period = periods.first { text.hasPrefix($0.0) }
-        let tail = period.map { String(text.dropFirst($0.0.count)) } ?? text
-        let pattern = #"^\s*(\d{1,2})(?:点|时|[:：])(\d{1,2}|半)?"#
-        if let matcher = try? NSRegularExpression(pattern: pattern),
-           let match = matcher.firstMatch(in: tail, range: NSRange(tail.startIndex..., in: tail)),
-           let hours = Range(match.range(at: 1), in: tail), let rawHour = Int(tail[hours]) {
-            let hour = (period?.1 ?? 0) >= 12 && rawHour < 12 ? rawHour + 12 : rawHour
-            let minutes = Range(match.range(at: 2), in: tail).map { String(tail[$0]) } ?? ""
-            let minute = minutes == "半" ? 30 : Int(minutes) ?? 0
-            return (0..<24).contains(hour) && (0..<60).contains(minute) ? (hour, minute) : nil
-        }
-        return period.map { ($0.1, 0) }
     }
 }

@@ -25,19 +25,51 @@ struct XiaTodayVisit: Identifiable, Codable, Equatable, Sendable {
     let historical: Bool
 }
 
+enum XiaInvitationStatus: String, Codable, Equatable, Sendable {
+    case tentative, confirmed
+}
+
+struct XiaTodayCoordinates: Codable, Equatable, Sendable {
+    let latitude: Double
+    let longitude: Double
+
+    var valid: Bool { latitude.isFinite && longitude.isFinite && (-90.0...90.0).contains(latitude) && (-180.0...180.0).contains(longitude) }
+}
+
+struct XiaTodayDetails: Codable, Equatable, Sendable {
+    var scheduleDay: Date? = nil
+    var scheduleText: String? = nil
+    var invitationPlace: String? = nil
+    var address: String? = nil
+    var coordinates: XiaTodayCoordinates? = nil
+    var note: String? = nil
+}
+
 struct XiaTodayItem: Identifiable, Codable, Equatable, Sendable {
     let id: UUID
     var title: String
     let createdAt: Date
-    let dueAt: Date?
-    let placeID: UUID?
+    var dueAt: Date?
+    var placeID: UUID?
     let evidence: XiaTodayEvidence?
     var completedAt: Date?
     var invitationID: String? = nil
     var invitationPlace: String? = nil
     var invitationMatchKey: String? = nil
+    var invitationStatus: XiaInvitationStatus? = nil
+    var scheduleDay: Date? = nil
+    var scheduleText: String? = nil
+    var address: String? = nil
+    var coordinates: XiaTodayCoordinates? = nil
+    var note: String? = nil
+    fileprivate var invitationContext: XiaInvitation.Context? = nil
+    fileprivate var invitationAliases: [String]? = nil
+    fileprivate var userEditedSchedule: Bool? = nil
+    fileprivate var userEditedVenue: Bool? = nil
     fileprivate var reminder: Reminder = .idle
 
+    var placementDate: Date? { dueAt ?? scheduleDay }
+    var scheduleDateUnverified: Bool { placementDate == nil && scheduleText != nil }
     var isCompleted: Bool { completedAt != nil }
     var reminderEnabled: Bool { reminder.phase != .disabled && reminder.phase != .issued }
 
@@ -54,7 +86,7 @@ struct XiaTodayItem: Identifiable, Codable, Equatable, Sendable {
 }
 
 enum XiaTodayError: LocalizedError {
-    case emptyTitle, missingPlace, missingItem, invalidRequest, conflictingRequest, missingVisit, missingInvitation
+    case emptyTitle, missingPlace, missingItem, invalidRequest, conflictingRequest, missingVisit, missingInvitation, invalidDetails
 
     var errorDescription: String? {
         switch self {
@@ -65,6 +97,7 @@ enum XiaTodayError: LocalizedError {
         case .conflictingRequest: "这次添加请求已用于另一件待办。"
         case .missingVisit: "找不到这条到访记录。"
         case .missingInvitation: "这条邀约已经处理、过期或来源权限已变更。"
+        case .invalidDetails: "时间、地点或备注格式无效，或内容太长。"
         }
     }
 }
@@ -82,8 +115,17 @@ final class XiaTodayStore {
         var visits: [XiaTodayVisit] = []
         var requests: [String: UUID] = [:]
         var originalRequestTitles: [String: String]?
+        var originalRequests: [String: Request]?
         var invitations: [XiaInvitation]?
         var invitationDecisions: [String: Date]?
+    }
+
+    private struct Request: Codable, Equatable {
+        let title: String
+        let dueAt: Date?
+        let placeID: UUID?
+        let evidence: XiaTodayEvidence?
+        let details: XiaTodayDetails
     }
 
     struct PendingReminder: Equatable, Sendable {
@@ -117,33 +159,45 @@ final class XiaTodayStore {
         dueAt: Date? = nil,
         placeID: UUID? = nil,
         evidence: XiaTodayEvidence? = nil,
-        requestID: String? = nil
+        requestID: String? = nil,
+        details: XiaTodayDetails? = nil
     ) throws -> XiaTodayItem {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...280).contains(title.count) else { throw XiaTodayError.emptyTitle }
+        let title = try Self.validTitle(title)
+        var values = details ?? XiaTodayDetails()
+        if details == nil, requestID == nil, evidence == nil, dueAt == nil {
+            let inferred = XiaInvitation.manualSchedule(in: title)
+            values.scheduleDay = inferred.day
+            values.scheduleText = inferred.text
+        }
+        values = try Self.normalizedDetails(values, dueAt: dueAt)
         var next = try load()
+        let request = Request(title: title, dueAt: dueAt, placeID: placeID, evidence: evidence, details: values)
         let key = requestID?.trimmingCharacters(in: .whitespacesAndNewlines)
         if let key {
             guard (1...200).contains(key.count) else { throw XiaTodayError.invalidRequest }
             if let id = next.requests[key], let item = next.items.first(where: { $0.id == id }) {
-                let originalTitle = next.originalRequestTitles?[id.uuidString] ?? item.title
-                guard originalTitle == title, item.dueAt == dueAt, item.placeID == placeID, item.evidence == evidence else {
-                    throw XiaTodayError.conflictingRequest
-                }
+                let original = next.originalRequests?[id.uuidString]
+                    ?? Self.request(for: item, title: next.originalRequestTitles?[id.uuidString])
+                guard original == request else { throw XiaTodayError.conflictingRequest }
                 return item
             }
         }
         if let placeID, !next.places.contains(where: { $0.id == placeID }) { throw XiaTodayError.missingPlace }
-        let item = XiaTodayItem(id: UUID(), title: title, createdAt: .now, dueAt: dueAt, placeID: placeID,
+        var item = XiaTodayItem(id: UUID(), title: title, createdAt: .now, dueAt: dueAt, placeID: placeID,
                                 evidence: evidence, completedAt: nil)
+        Self.apply(values, to: &item)
         next.items.append(item)
-        if let key { next.requests[key] = item.id }
+        if let key {
+            next.requests[key] = item.id
+            var originals = next.originalRequests ?? [:]
+            originals[item.id.uuidString] = request
+            next.originalRequests = originals
+        }
         try save(next)
         return item
     }
 
-
-    /// Each refresh saves pending invitations and promoted todos in the same transaction.
+    /// Imports or refines one item per event without using its vague time to start a timer.
     @discardableResult
     func importInvitations(_ found: [XiaInvitation], removing removed: Set<String> = [], at now: Date) throws -> Bool {
         var next = try load()
@@ -151,50 +205,62 @@ final class XiaTodayStore {
         let previousDecisions = next.invitationDecisions ?? [:]
         var pending = previous.filter { $0.expiresAt > now && !removed.contains($0.id) }
         let decisions = previousDecisions.filter { $0.value > now }
-        var itemIDs = Set(next.items.compactMap(\.invitationID))
-        var promoted = false
+        var itemsChanged = false
 
         for invitation in found where invitation.expiresAt > now {
-            guard decisions[invitation.id] == nil, !itemIDs.contains(invitation.id) else { continue }
-            if next.items.contains(where: { item in
-                guard item.invitationMatchKey == invitation.matchKey else { return false }
-                if let due = invitation.dueAt { return item.dueAt.map { abs($0.timeIntervalSince(due)) < 60 } ?? false }
-                return abs(item.createdAt.timeIntervalSince(invitation.observedAt)) < 12 * 3_600
-            }) { continue }
-            let nearbyUnanchored = pending.firstIndex {
-                $0.matchKey == invitation.matchKey && ($0.dueAt == nil || invitation.dueAt == nil)
-                    && abs($0.observedAt.timeIntervalSince(invitation.observedAt)) < 12 * 3_600
+            guard decisions[invitation.id] == nil else { continue }
+            let known = next.items.indices.filter { Self.matches(invitation, item: next.items[$0]) }
+            let matchingPending = pending.indices.filter { Self.matches(invitation, proposal: pending[$0]) }
+            if known.count == 1, let index = known.first {
+                if invitation.confirmed, Self.refine(&next.items[index], with: invitation, at: now) { itemsChanged = true }
+                if matchingPending.count == 1, let index = matchingPending.first { pending.remove(at: index) }
+                continue
             }
-            if let nearbyUnanchored {
-                let earlier = pending[nearbyUnanchored]
-                if invitation.dueAt == nil || earlier.dueAt != nil { continue }
-                pending.remove(at: nearbyUnanchored)
-            }
-            if invitation.confirmed, invitation.dueAt != nil {
-                pending.removeAll { $0.id == invitation.id }
-                next.items.append(Self.invitationItem(invitation, title: invitation.title, dueAt: invitation.dueAt, placeID: nil, createdAt: now))
-                itemIDs.insert(invitation.id)
-                promoted = true
+            // Multiple plausible items are kept separate. The owner can review the new proposal.
+            if invitation.confirmed, known.isEmpty, matchingPending.count <= 1 {
+                let prior = matchingPending.first.map { pending.remove(at: $0) }
+                let details = XiaTodayDetails(scheduleDay: invitation.scheduleDay ?? prior?.scheduleDay,
+                                              scheduleText: invitation.timeText, invitationPlace: invitation.place ?? prior?.place,
+                                              address: invitation.address ?? prior?.address)
+                var item = Self.invitationItem(invitation, proposal: details, title: invitation.title,
+                                               dueAt: invitation.dueAt, placeID: nil, createdAt: now)
+                if let prior, prior.id != invitation.id { item.invitationAliases = [prior.id] }
+                next.items.append(item)
+                itemsChanged = true
+            } else if matchingPending.count == 1, let index = matchingPending.first {
+                let prior = pending[index]
+                let isMorePrecise = prior.dueAt == nil && invitation.dueAt != nil ||
+                    prior.scheduleDay == nil && invitation.scheduleDay != nil || prior.place == nil && invitation.place != nil
+                if isMorePrecise { pending[index] = invitation }
             } else if !pending.contains(where: { $0.id == invitation.id }) {
                 pending.append(invitation)
             }
         }
         pending = Array(pending.sorted { $0.observedAt > $1.observedAt }.prefix(30))
-        if !promoted, pending == previous, decisions == previousDecisions { return false }
+        if !itemsChanged, pending == previous, decisions == previousDecisions { return false }
         next.invitations = pending
         next.invitationDecisions = decisions
         try save(next)
-        return promoted
+        return itemsChanged
     }
 
-    func confirmInvitation(id: String, title: String, dueAt: Date?, placeID: UUID? = nil, at now: Date = .now) throws {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...280).contains(title.count) else { throw XiaTodayError.emptyTitle }
+    func confirmInvitation(id: String, title: String, dueAt: Date?, placeID: UUID? = nil,
+                           details: XiaTodayDetails? = nil, at now: Date = .now) throws {
+        let title = try Self.validTitle(title)
         var next = try load()
         guard let invitation = next.invitations?.first(where: { $0.id == id && $0.expiresAt > now }),
-              !next.items.contains(where: { $0.invitationID == id }) else { throw XiaTodayError.missingInvitation }
+              !next.items.contains(where: { Self.matches(invitation, item: $0) }) else { throw XiaTodayError.missingInvitation }
         if let placeID, !next.places.contains(where: { $0.id == placeID }) { throw XiaTodayError.missingPlace }
-        next.items.append(Self.invitationItem(invitation, title: title, dueAt: dueAt, placeID: placeID, createdAt: now))
+        let values = try details.map { try Self.normalizedDetails($0, dueAt: dueAt) }
+        var item = Self.invitationItem(invitation, proposal: values, title: title, dueAt: dueAt, placeID: placeID, createdAt: now)
+        if let values {
+            if values.scheduleDay != invitation.scheduleDay || values.scheduleText != invitation.timeText || dueAt != invitation.dueAt {
+                item.userEditedSchedule = true
+            }
+            if values.invitationPlace != invitation.place || values.address != invitation.address ||
+                values.coordinates != nil || placeID != nil { item.userEditedVenue = true }
+        }
+        next.items.append(item)
         next.invitations?.removeAll { $0.id == id }
         try save(next)
     }
@@ -209,26 +275,156 @@ final class XiaTodayStore {
         try save(next)
     }
 
-    private static func invitationItem(_ invitation: XiaInvitation, title: String, dueAt: Date?, placeID: UUID?,
-                                       createdAt: Date) -> XiaTodayItem {
-        XiaTodayItem(id: UUID(), title: title, createdAt: createdAt, dueAt: dueAt, placeID: placeID,
-                     evidence: invitation.evidence, completedAt: nil, invitationID: invitation.id,
-                     invitationPlace: invitation.place, invitationMatchKey: invitation.matchKey)
+    func updateItem(id: UUID, title: String, dueAt: Date?, scheduleDay: Date?, scheduleText: String?,
+                    invitationPlace: String?, address: String?, coordinates: XiaTodayCoordinates?, note: String?,
+                    placeID: UUID?, confirmInvitation: Bool = false) throws {
+        let title = try Self.validTitle(title)
+        let proposed = XiaTodayDetails(scheduleDay: scheduleDay, scheduleText: scheduleText, invitationPlace: invitationPlace,
+                                       address: address, coordinates: coordinates, note: note)
+        let values = try Self.normalizedDetails(proposed, dueAt: dueAt)
+        var next = try load()
+        guard let index = next.items.firstIndex(where: { $0.id == id }) else { throw XiaTodayError.missingItem }
+        if let placeID, !next.places.contains(where: { $0.id == placeID }) { throw XiaTodayError.missingPlace }
+        let old = next.items[index]
+        var item = old
+        if old.dueAt != dueAt || old.scheduleDay != values.scheduleDay || old.scheduleText != values.scheduleText {
+            if old.invitationID != nil { item.userEditedSchedule = true }
+        }
+        if old.invitationPlace != values.invitationPlace || old.address != values.address ||
+            old.coordinates != values.coordinates || old.placeID != placeID {
+            if old.invitationID != nil { item.userEditedVenue = true }
+        }
+        if (old.dueAt != dueAt || old.placeID != placeID), item.reminder.phase != .disabled { item.reminder = .idle }
+        item.title = title
+        item.dueAt = dueAt
+        item.placeID = placeID
+        Self.apply(values, to: &item)
+        if confirmInvitation, item.invitationStatus == .tentative { item.invitationStatus = .confirmed }
+        guard item != old else { return }
+        Self.rememberOriginalRequest(old, in: &next)
+        next.items[index] = item
+        try save(next)
     }
 
     func rename(id: UUID, title: String) throws {
-        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard (1...280).contains(title.count) else { throw XiaTodayError.emptyTitle }
+        let title = try Self.validTitle(title)
         var next = try load()
         guard let index = next.items.firstIndex(where: { $0.id == id }) else { throw XiaTodayError.missingItem }
-        guard next.items[index].title != title else { return }
-        if next.requests.values.contains(id) {
-            var originals = next.originalRequestTitles ?? [:]
-            if originals[id.uuidString] == nil { originals[id.uuidString] = next.items[index].title }
-            next.originalRequestTitles = originals
-        }
+        let old = next.items[index]
+        guard old.title != title else { return }
+        Self.rememberOriginalRequest(old, in: &next)
         next.items[index].title = title
         try save(next)
+    }
+
+    private static func invitationItem(_ invitation: XiaInvitation, proposal: XiaTodayDetails?, title: String,
+                                       dueAt: Date?, placeID: UUID?, createdAt: Date) -> XiaTodayItem {
+        var item = XiaTodayItem(id: UUID(), title: title, createdAt: createdAt, dueAt: dueAt, placeID: placeID,
+                               evidence: invitation.evidence, completedAt: nil, invitationID: invitation.id,
+                               invitationMatchKey: invitation.matchKey, invitationStatus: .confirmed,
+                               invitationContext: invitation.context)
+        let details = proposal ?? XiaTodayDetails(scheduleDay: invitation.scheduleDay, scheduleText: invitation.timeText,
+                                                  invitationPlace: invitation.place, address: invitation.address)
+        apply(details, to: &item)
+        return item
+    }
+
+    private static func matches(_ invitation: XiaInvitation, item: XiaTodayItem) -> Bool {
+        if item.invitationID == invitation.id || item.invitationAliases?.contains(invitation.id) == true { return true }
+        if let context = item.invitationContext, let incoming = invitation.context {
+            return context.matches(incoming)
+        }
+        guard item.invitationMatchKey == invitation.matchKey else { return false }
+        if let due = invitation.dueAt { return item.dueAt.map { abs($0.timeIntervalSince(due)) < 60 } ?? false }
+        return abs(item.createdAt.timeIntervalSince(invitation.observedAt)) < 12 * 3_600
+    }
+
+    private static func matches(_ invitation: XiaInvitation, proposal: XiaInvitation) -> Bool {
+        if invitation.id == proposal.id { return true }
+        if let incoming = invitation.context, let prior = proposal.context { return prior.matches(incoming) }
+        return proposal.matchKey == invitation.matchKey && (proposal.dueAt == nil || invitation.dueAt == nil)
+            && abs(proposal.observedAt.timeIntervalSince(invitation.observedAt)) < 12 * 3_600
+    }
+
+    private static func refine(_ item: inout XiaTodayItem, with invitation: XiaInvitation, at now: Date) -> Bool {
+        let before = item
+        if item.invitationID != invitation.id, item.invitationAliases?.contains(invitation.id) != true {
+            item.invitationAliases = Array(((item.invitationAliases ?? []) + [invitation.id]).suffix(24))
+        }
+        guard !item.isCompleted else { return item != before }
+        let incoming = invitation.context
+        if item.userEditedSchedule != true {
+            let knownDay = invitation.scheduleDay ?? item.scheduleDay
+            let exact = invitation.dueAt ?? knownDay.flatMap { incoming?.exactTime(on: $0) }
+            let isNewClock = incoming?.hour != nil && item.invitationContext?.hour == nil
+            if item.dueAt == nil, let exact, exact > now {
+                item.dueAt = exact
+                if item.reminder.phase != .disabled { item.reminder = .idle }
+            }
+            if item.scheduleDay == nil { item.scheduleDay = invitation.scheduleDay }
+            if isNewClock || item.scheduleText == nil {
+                if invitation.scheduleDay == nil, let original = item.scheduleText,
+                   !invitation.timeText.localizedCaseInsensitiveContains(original) {
+                    item.scheduleText = "\(original) \(invitation.timeText)"
+                } else {
+                    item.scheduleText = invitation.timeText
+                }
+            }
+        }
+        if item.userEditedVenue != true {
+            if item.invitationPlace == nil { item.invitationPlace = invitation.place }
+            if item.address == nil { item.address = invitation.address }
+        }
+        if item.invitationContext == nil || (item.invitationContext?.hour == nil && incoming?.hour != nil) ||
+            (item.invitationContext?.placeKey == nil && incoming?.placeKey != nil) {
+            item.invitationContext = incoming
+        }
+        if item.invitationStatus == nil { item.invitationStatus = .confirmed }
+        return item != before
+    }
+
+    private static func validTitle(_ value: String) throws -> String {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...280).contains(trimmed.count) else { throw XiaTodayError.emptyTitle }
+        return trimmed
+    }
+
+    private static func normalizedDetails(_ details: XiaTodayDetails, dueAt: Date?) throws -> XiaTodayDetails {
+        func normalized(_ value: String?, limit: Int) throws -> String? {
+            guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+            guard trimmed.count <= limit else { throw XiaTodayError.invalidDetails }
+            return trimmed
+        }
+        guard dueAt?.timeIntervalSinceReferenceDate.isFinite != false,
+              details.scheduleDay?.timeIntervalSinceReferenceDate.isFinite != false,
+              details.coordinates?.valid != false else { throw XiaTodayError.invalidDetails }
+        return try XiaTodayDetails(scheduleDay: details.scheduleDay, scheduleText: normalized(details.scheduleText, limit: 160),
+                                    invitationPlace: normalized(details.invitationPlace, limit: 120),
+                                    address: normalized(details.address, limit: 280), coordinates: details.coordinates,
+                                    note: normalized(details.note, limit: 2_000))
+    }
+
+    private static func apply(_ details: XiaTodayDetails, to item: inout XiaTodayItem) {
+        item.scheduleDay = details.scheduleDay
+        item.scheduleText = details.scheduleText
+        item.invitationPlace = details.invitationPlace
+        item.address = details.address
+        item.coordinates = details.coordinates
+        item.note = details.note
+    }
+
+    private static func request(for item: XiaTodayItem, title: String? = nil) -> Request {
+        Request(title: title ?? item.title, dueAt: item.dueAt, placeID: item.placeID, evidence: item.evidence,
+                details: XiaTodayDetails(scheduleDay: item.scheduleDay, scheduleText: item.scheduleText,
+                                         invitationPlace: item.invitationPlace, address: item.address,
+                                         coordinates: item.coordinates, note: item.note))
+    }
+
+    private static func rememberOriginalRequest(_ item: XiaTodayItem, in state: inout State) {
+        guard state.requests.values.contains(item.id), state.originalRequests?[item.id.uuidString] == nil else { return }
+        var originals = state.originalRequests ?? [:]
+        originals[item.id.uuidString] = request(for: item, title: state.originalRequestTitles?[item.id.uuidString])
+        state.originalRequests = originals
     }
 
     func complete(id: UUID) throws {

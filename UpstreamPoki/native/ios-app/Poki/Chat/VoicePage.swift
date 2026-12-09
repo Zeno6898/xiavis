@@ -77,7 +77,7 @@ struct VoicePage: View {
 
     private var readyLine: String {
         if case .lost(let why) = voice.phase { return why }
-        if !voice.canTalk, VoiceDirect.apiKey == nil { return AppLocalization.text(LocalizedStringResource("Choose a model for Nora. Tap to open Settings › Models.")) }
+        if !voice.canTalk, VoiceDirect.apiKey == nil { return AppLocalization.text(LocalizedStringResource("Choose a model for xiavis. Tap to open Settings › Models.")) }
         return AppLocalization.text(LocalizedStringResource("“Help me plan for tomorrow.”"))
     }
 
@@ -91,7 +91,7 @@ struct VoicePage: View {
 
     private var workingTitle: String {
         if Self.sample == .working { return AppLocalization.text(LocalizedStringResource("Typing “On my way”")) }
-        return AppLocalization.text(LocalizedStringResource("Nora is replying"))
+        return AppLocalization.text(LocalizedStringResource("xiavis is replying"))
     }
 
     private var workingDetail: String {

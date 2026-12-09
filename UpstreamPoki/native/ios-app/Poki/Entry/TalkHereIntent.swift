@@ -4,8 +4,8 @@ import UIKit
 
 /// Starts a live conversation from the Action Button, Shortcuts, or Siri.
 struct TalkHereIntent: AudioRecordingIntent, LiveActivityIntent, ForegroundContinuableIntent {
-    static let title = LocalizedStringResource("Nora Anytime", table: "Entry")
-    static let description = IntentDescription(LocalizedStringResource("Start a voice conversation with Nora. Run this shortcut again to end the conversation.", table: "Entry"))
+    static let title = LocalizedStringResource("xiavis Anytime", table: "Entry")
+    static let description = IntentDescription(LocalizedStringResource("Start a voice conversation with xiavis. Run this shortcut again to end the conversation.", table: "Entry"))
     static let openAppWhenRun = false
     @available(iOS 26.0, *)
     static var supportedModes: IntentModes { [.background, .foreground(.dynamic)] }

@@ -37,12 +37,12 @@ struct VoiceView: View {
                     // Dictation runs on this iPhone with every model; its microphone sits beside Send.
                     Toggle(isOn: $dictationButton) { SettingsLabel("Show Dictation Button in Message Field", systemImage: "mic") }
                         .accessibilityIdentifier("voice.dictationButton")
-                    Toggle(isOn: $voice.muted) { SettingsLabel("Mute Nora’s Voice", systemImage: "speaker.slash") }
+                    Toggle(isOn: $voice.muted) { SettingsLabel("Mute xiavis voice", systemImage: "speaker.slash") }
                 } footer: {
                     Group {
                         if micDenied { Text("Poki can't use the microphone. Allow it in Settings, Privacy, Microphone.").foregroundStyle(.orange) }
                         else if voice.canTalkLive {
-                            Text("The waveform starts a live conversation with Nora. The microphone next to the message field dictates text that you can review before sending.")
+                            Text("The waveform starts a live conversation with xiavis. The microphone next to the message field dictates text that you can review before sending.")
                         } else {
                             Text("Set up live voice in Models. Dictation in the message field works with every model.")
                         }

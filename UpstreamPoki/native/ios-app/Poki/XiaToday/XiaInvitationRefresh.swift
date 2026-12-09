@@ -51,10 +51,11 @@ final class XiaInvitationRefresh {
         }
     }
 
-    static func confirm(_ invitation: XiaInvitation, title: String, dueAt: Date, placeID: UUID? = nil) async throws {
+    static func confirm(_ invitation: XiaInvitation, title: String, dueAt: Date?, placeID: UUID? = nil,
+                        details: XiaTodayDetails? = nil) async throws {
         guard await sourceStillExists(invitation.evidence) else { throw XiaTodayError.missingInvitation }
-        guard dueAt > .now else { throw XiaTodayError.missingInvitation }
-        try XiaTodayStore.shared.confirmInvitation(id: invitation.id, title: title, dueAt: dueAt, placeID: placeID)
+        guard dueAt.map({ $0 > .now }) ?? true else { throw XiaTodayError.missingInvitation }
+        try XiaTodayStore.shared.confirmInvitation(id: invitation.id, title: title, dueAt: dueAt, placeID: placeID, details: details)
     }
 
     static func sourceAllowed(_ evidence: XiaTodayEvidence, forExternalRead: Bool = false) -> Bool {

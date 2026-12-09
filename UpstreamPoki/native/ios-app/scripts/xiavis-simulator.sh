@@ -44,7 +44,7 @@ sources = {
         "PokiTests/XiaTravelTests.swift, PokiTests/XiaInvitationTests.swift, "
         "PokiTests/IsolatedTestStorage.swift, PokiTests/XiaRelayStatusTests.swift]"
     ),
-    "sources: [PokiUITests]": "sources: [PokiUITests/XiavisTodayNavigationUITests.swift]",
+    "sources: [PokiUITests]": "sources: [PokiUITests/XiavisTodayNavigationUITests.swift, PokiUITests/XiaTodayDetailsUITests.swift]",
 }
 for old, new in sources.items():
     if text.count(old) != 1:
@@ -77,13 +77,13 @@ xcrun simctl spawn "$device" launchctl list | grep -F -- "$XIA_BUNDLE_ID" >/dev/
 printf 'screen=true\n' >> "$GITHUB_OUTPUT"
 
 xcrun simctl terminate "$device" "$XIA_BUNDLE_ID"
-xcodebuild -quiet test \
+xcodebuild test \
   -project native/ios-app/PokiExternal.xcodeproj -scheme Poki -configuration Debug \
   -destination "id=$device" -derivedDataPath "$build_dir" \
   -parallel-testing-enabled NO \
   -only-testing:PokiTests/ProbeTests -only-testing:PokiTests/LoopbackMonitorTests -only-testing:PokiTests/XiaTravelTests \
   -only-testing:PokiTests/XiaInvitationTests -only-testing:PokiTests/XiaRelayStatusTests \
-  -only-testing:PokiUITests/XiavisTodayNavigationUITests \
+  -only-testing:PokiUITests/XiavisTodayNavigationUITests -only-testing:PokiUITests/XiaTodayDetailsUITests \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
   POKI_BUNDLE_ID="$XIA_BUNDLE_ID" POKI_APP_GROUP="$XIA_APP_GROUP"

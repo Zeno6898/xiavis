@@ -154,7 +154,7 @@ final class ActivityController {
         // the background. Direct callers and update-driven restarts share the same restriction.
         guard fromIntent || canStart() else { return }
         if state.isQuiet, hidesWhenIdle() { lastError = nil; return }
-        guard enabled else { lastError = "Live Activities are off for Poki (Settings > Poki > Live Activities)."; return }
+        guard enabled else { lastError = "Live Activities are off for xiavis (Settings > xiavis > Live Activities)."; return }
         guard let content = content() else { return }
         // A Live Activity left from an earlier run of the app is replaced.
         for old in Activity<PokiActivityAttributes>.activities { Task { await old.end(nil, dismissalPolicy: .immediate) } }

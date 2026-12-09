@@ -4,7 +4,7 @@ import SwiftUI
 struct AccountPage: View {
     var body: some View {
         Section {
-            Text("xiavis由 Windows 上的签名工具安装和续签。Apple 账号由签名工具管理。")
+            Text("xiavis 由 Windows 上的签名工具安装和续签。Apple 账号由签名工具管理。")
         }
     }
 }

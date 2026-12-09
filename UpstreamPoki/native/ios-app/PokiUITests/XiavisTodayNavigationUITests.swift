@@ -12,6 +12,12 @@ final class XiavisTodayNavigationUITests: XCTestCase {
 
         open("senses", label: "感知", in: app)
         XCTAssertTrue(app.navigationBars["感知"].waitForExistence(timeout: 10))
+        let summaries = app.descendants(matching: .any).matching(identifier: "senses.summaries").firstMatch
+        XCTAssertTrue(summaries.waitForExistence(timeout: 10))
+        summaries.tap()
+        XCTAssertTrue(app.navigationBars["本地摘要"].waitForExistence(timeout: 10))
+        back(in: app)
+        XCTAssertTrue(app.navigationBars["感知"].waitForExistence(timeout: 10))
         back(in: app)
         XCTAssertTrue(today.waitForExistence(timeout: 10))
 

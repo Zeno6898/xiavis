@@ -978,7 +978,7 @@ enum SignerBridge {
     @discardableResult
     static func call(_ request: [String: Any], progress: (@Sendable ([String: Any]) -> Void)? = nil) async throws -> Data {
         guard let operation = request["op"] as? String, ["apps", "udid"].contains(operation) else {
-            throw SignerError(message: "xiavis使用电脑端签名和更新。", code: "external_signing_only")
+            throw SignerError(message: "xiavis 使用电脑端签名和更新。", code: "external_signing_only")
         }
         let json = try JSONSerialization.data(withJSONObject: request)
         return try await withCheckedThrowingContinuation { (c: CheckedContinuation<Data, Error>) in

@@ -70,7 +70,7 @@ enum XiaRemoteTodos {
                 guard let source = item.evidence, XiaInvitationRefresh.sourceAllowed(source, forExternalRead: true) else { return false }
             }
             if let ended = item.completedAt { return calendar.isDate(ended, inSameDayAs: now) }
-            return item.dueAt.map { $0 < tomorrow } ?? true
+            return item.placementDate.map { $0 < tomorrow } ?? true
         }.sorted { lhs, rhs in
             if lhs.createdAt == rhs.createdAt { return lhs.id.uuidString < rhs.id.uuidString }
             return lhs.createdAt > rhs.createdAt
@@ -100,6 +100,19 @@ enum XiaRemoteTodos {
         var row: [String: JSON] = ["id": .string(item.id.uuidString), "title": .string(item.title),
                                    "completed": .bool(item.isCompleted)]
         if let dueAt = item.dueAt { row["due_at"] = .string(ISO8601DateFormatter().string(from: dueAt)) }
+        if let day = item.scheduleDay {
+            let date = Calendar.current.dateComponents([.year, .month, .day], from: day)
+            if let year = date.year, let month = date.month, let day = date.day {
+                row["schedule_day"] = .string(String(format: "%04d-%02d-%02d", year, month, day))
+            }
+        }
+        if let text = item.scheduleText {
+            row["schedule_text"] = .string(text)
+            row["schedule_date_unverified"] = .bool(item.scheduleDateUnverified)
+        }
+        if let status = item.invitationStatus { row["invitation_status"] = .string(status.rawValue) }
+        if let place = item.invitationPlace { row["venue"] = .string(place) }
+        if let address = item.address { row["address"] = .string(address) }
         if let placeID = item.placeID,
            let place = XiaTodayStore.shared.places.first(where: { $0.id == placeID }) {
             row["place_id"] = .string(place.id.uuidString)

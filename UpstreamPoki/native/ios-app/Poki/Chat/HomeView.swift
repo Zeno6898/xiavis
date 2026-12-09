@@ -174,7 +174,7 @@ struct PokiFlight: View {
                     if home {
                         PokiMenu(openModel: openModel, tapped: tap, openCustomization: openCustomization,
                                  anchor: .below(),
-                                 accessibilityLabel: "Nora, " + PokiStatusCopy.word(status),
+                                 accessibilityLabel: XiaAppIdentity.name + ", " + PokiStatusCopy.word(status),
                                  accessibilityIdentifier: "home.poki") {
                             Color.clear.frame(width: side, height: side).contentShape(.circle)
                         }
@@ -239,11 +239,11 @@ struct PokiHead: View {
                     // not, on iOS 27) and opening it here also retires the hint on the home page.
                     PokiMenu(openModel: openModel, tapped: openDetails, openCustomization: openCustomization,
                              anchor: .below(spacing: 6),
-                             accessibilityLabel: "Nora, " + PokiStatusCopy.word(status),
+                             accessibilityLabel: XiaAppIdentity.name + ", " + PokiStatusCopy.word(status),
                              accessibilityIdentifier: "chat.header.details") {
                         // The chevron says the name opens a menu, as a title menu does in the system's apps.
                         HStack(spacing: 3) {
-                            Text(verbatim: "Nora")
+                            Text(verbatim: XiaAppIdentity.name)
                                 .font(.allo(.caption, .semibold)).foregroundStyle(Color(.label))
                             Image(systemName: "chevron.down")
                                 .font(.caption2.weight(.bold)).imageScale(.small)
@@ -254,7 +254,7 @@ struct PokiHead: View {
                     }
                     .glassSurface(in: Capsule())
                     .glassAppearing()
-                    .accessibilityShowsLargeContentViewer { Text(verbatim: "Nora") }
+                    .accessibilityShowsLargeContentViewer { Text(verbatim: XiaAppIdentity.name) }
                 }
             }
             .frame(minHeight: 24)
@@ -422,7 +422,7 @@ enum HomeGreeting {
     }
 
     /// The line under the hello, the same at any hour.
-    static var ask: String { AppLocalization.text(LocalizedStringResource("What would you like to ask Nora?")) }
+    static var ask: String { AppLocalization.text(LocalizedStringResource("What would you like to ask xiavis?")) }
 }
 
 /// The greeting as the home page draws it, for the time `date` falls in: the hello in ink and the

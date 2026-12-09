@@ -323,7 +323,7 @@ final class AppModel {
         InstalledApps.shared.phone = { [weak self] in
             guard let self, let path = self.pairingPath, self.loopback.isWorking,
                   self.pairingTrouble == nil else { return nil }
-            return ["device_address": "10.7.0.1", "pairing_file": path, "host_name": "xiavis"]
+            return ["device_address": "10.7.0.1", "pairing_file": path, "host_name": XiaAppIdentity.name]
         }
     }
 
@@ -851,14 +851,14 @@ final class AppModel {
 
     /// The one thing to do for the local connection, for the person, as the installer says it.
     var loopbackSentence: String {
-        if tunnel.available { return "In Poki, open Setup > Connect to this iPhone and turn on Poki's own connection." }
+        if tunnel.available { return "In xiavis, open Setup > Connect to this iPhone and turn on the local connection." }
         guard let app = ProxyApps.all.first(where: \.isInstalled) else {
-            return "Install the free LocalDevVPN from the App Store and tap Connect in it. Another VPN app that can reach 10.7.0.1 also works, such as Karing, Surge, Loon or Shadowrocket: in Poki, open Setup > Connect to this iPhone and follow the line for it."
+            return "Install the free LocalDevVPN from the App Store and tap Connect in it. Another VPN app that can reach 10.7.0.1 also works, such as Karing, Surge, Loon or Shadowrocket: in xiavis, open Setup > Connect to this iPhone and follow the line for it."
         }
         switch app.install {
-        case .url: return "In Poki, open Setup > Connect to this iPhone > \(app.name), tap Install, then confirm in \(app.name)."
+        case .url: return "In xiavis, open Setup > Connect to this iPhone > \(app.name), tap Install, then confirm in \(app.name)."
         case .toggle(let setting): return "In \(app.name), set \(setting), and keep \(app.name) connected."
-        case .snippet: return "In Poki, open Setup > Connect to this iPhone > \(app.name) and add the lines it shows to \(app.name)."
+        case .snippet: return "In xiavis, open Setup > Connect to this iPhone > \(app.name) and add the lines it shows to \(app.name)."
         case .appStore: return "In \(app.name), tap Connect, and keep \(app.name) connected."
         }
     }
@@ -1016,7 +1016,7 @@ final class AppModel {
             guard let self else { return true }
             defer { if !Task.isCancelled { self.pairingCheck = nil } }
             do {
-                _ = try await SignerBridge.call(["op": "udid", "device_address": "10.7.0.1", "pairing_file": path, "host_name": "XiaMingEr"])
+                _ = try await SignerBridge.call(["op": "udid", "device_address": "10.7.0.1", "pairing_file": path, "host_name": XiaAppIdentity.name])
                 guard !Task.isCancelled else { return true }
                 if self.pairingTrouble != nil { self.log.add("pairing", "check: accepted again") }
                 self.pairingTrouble = nil
@@ -1237,7 +1237,7 @@ final class AppModel {
         background.stop()
         activity.end()
         sessionOn = false
-        if awaitingAuthorization { host.update(runner: .failed("Poki was turned off", fix: nil)) }
+        if awaitingAuthorization { host.update(runner: .failed("xiavis was turned off", fix: nil)) }
         chatTaskActive = false
         endLiveActivityTaskGeneration()
         stepUnderWay = nil
@@ -1341,7 +1341,7 @@ final class AppModel {
             closeInProcess("standing by", keepingSession: !byOwner && idleSessionPolicy == .pauseAutomation)
             standBy(reason: reason)
             if awaitingAuthorization {
-                host.update(runner: .failed("Poki was stopped while waiting for automation authorization", fix: nil))
+                host.update(runner: .failed("xiavis was stopped while waiting for automation authorization", fix: nil))
             }
             return
         }
@@ -1355,7 +1355,7 @@ final class AppModel {
         launcher.stop()
         standBy(reason: reason)
         if awaitingAuthorization {
-            host.update(runner: .failed("Poki was stopped while waiting for automation authorization", fix: nil))
+            host.update(runner: .failed("xiavis was stopped while waiting for automation authorization", fix: nil))
         }
         confirmRunnerEnded()
     }
@@ -1510,7 +1510,7 @@ final class AppModel {
     private func tellOwner(agentWasHere agent: String) {
         log.add("notice", "telling the owner that \(agent) used the iPhone")
         let content = UNMutableNotificationContent()
-        content.title = "Poki"
+        content.title = XiaAppIdentity.name
         content.body = AppLocalization.text(LocalizedStringResource("\(agent) used this iPhone through Poki. Open Poki to see what it did."))
         content.sound = .default
         content.interruptionLevel = .timeSensitive
@@ -2199,7 +2199,7 @@ final class AppModel {
     /// notification is where the owner reads it. A tap opens Poki.
     private func postReply(_ reply: String, timeSensitive: Bool = false) {
         let content = UNMutableNotificationContent()
-        content.title = "Poki"
+        content.title = XiaAppIdentity.name
         content.body = reply
         content.sound = .default
         if timeSensitive {
@@ -2666,7 +2666,7 @@ final class AppModel {
         }
         let attempt = UUID()
         do {
-            try pairer.start(hostName: "XiaMingEr", saveTo: storage.pairingFileURL) { [weak self] event in
+            try pairer.start(hostName: XiaAppIdentity.name, saveTo: storage.pairingFileURL) { [weak self] event in
                 Task { @MainActor in
                     guard let self, self.pairingAttempt == attempt else { return }
                     self.pairingChanged(event)

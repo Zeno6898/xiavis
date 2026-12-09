@@ -26,7 +26,7 @@ final class XiaInvitationTests: XCTestCase {
         XCTAssertTrue(result.confirmed)
         XCTAssertEqual(result.dueAt, date(8, 19))
         XCTAssertEqual(result.place, "青屿酒家")
-        XCTAssertEqual(result.title, "吃饭 · 小禾")
+        XCTAssertEqual(result.title, "和小禾吃饭")
         XCTAssertEqual(result.evidence, .history(entryID: 1, appBundleID: "vn.com.vng.zingalo", at: date(7, 10)))
     }
 
@@ -49,10 +49,15 @@ final class XiaInvitationTests: XCTestCase {
 
     func testDoesNotGuessDateOnAnOldVisibleThreadOrCombineSeparateMessages() throws {
         let result = try XCTUnwrap(read("明晚七点在青屿酒家吃饭，就这么定。").first)
-        XCTAssertFalse(result.confirmed)
+        XCTAssertTrue(result.confirmed)
         XCTAssertNil(result.dueAt)
-        XCTAssertTrue(read("12月8日晚上7点一起吃饭吧").isEmpty)
-        XCTAssertTrue(read("12月8日晚上7点在老地方吃饭。").isEmpty)
+        XCTAssertTrue(result.scheduleDateUnverified)
+        let noPlace = try XCTUnwrap(read("12月8日晚上7点一起吃饭吧").first)
+        XCTAssertFalse(noPlace.confirmed)
+        XCTAssertNil(noPlace.place)
+        XCTAssertEqual(noPlace.dueAt, date(8, 19))
+        let oldPlace = try XCTUnwrap(read("12月8日晚上7点在老地方吃饭。").first)
+        XCTAssertNil(oldPlace.place)
         XCTAssertTrue(read("一起吃饭吧\n12月8日晚上7点在青屿酒家").isEmpty)
         XCTAssertTrue(read("12月8日下午3点或者晚上7点在青屿酒家吃饭。").isEmpty)
         XCTAssertTrue(read("12月8日晚上7点在青屿酒家吃饭，取消了。").isEmpty)
@@ -179,4 +184,139 @@ final class XiaInvitationTests: XCTestCase {
             XCTAssertEqual(fields.first(where: { $0.kind == "appointment_due_at" })?.value, expectedDate?.ISO8601Format())
         }
     }
+
+    func testNaturalEveningWithoutVenuePreservesConfidenceAndSourceDate() throws {
+        let screen = try XCTUnwrap(read("今晚吃饭，就这么定。").first)
+        XCTAssertEqual(screen.timeText, "今晚")
+        XCTAssertTrue(screen.confirmed)
+        XCTAssertNil(screen.place)
+        XCTAssertNil(screen.address)
+        XCTAssertNil(screen.scheduleDay)
+        XCTAssertNil(screen.dueAt)
+        XCTAssertTrue(screen.scheduleDateUnverified)
+
+        let anchored = try XCTUnwrap(read("Tối nay ăn tối, đã chốt.", notification: true).first)
+        XCTAssertEqual(anchored.timeText, "Tối nay")
+        XCTAssertTrue(anchored.confirmed)
+        XCTAssertNil(anchored.place)
+        XCTAssertEqual(anchored.scheduleDay, calendar.startOfDay(for: date(7, 10)))
+        XCTAssertNil(anchored.dueAt)
+        XCTAssertFalse(anchored.scheduleDateUnverified)
+
+        let proposal = try XCTUnwrap(read("Tối nay ăn tối nhé?", notification: true).first)
+        XCTAssertFalse(proposal.confirmed)
+        XCTAssertNil(proposal.place)
+        XCTAssertNil(proposal.dueAt)
+    }
+
+    @MainActor
+    func testFuzzyInvitationBecomesOneEditedTodoAndLaterExactTime() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("today.json")
+        let store = XiaTodayStore(fileURL: url)
+        let now = date(7, 11)
+        let early = try XCTUnwrap(read("今晚吃饭，就这么定。").first)
+        XCTAssertTrue(try store.importInvitations([early], at: now))
+        let first = try XCTUnwrap(store.items.first)
+        XCTAssertEqual(first.scheduleText, "今晚")
+        XCTAssertTrue(first.scheduleDateUnverified)
+        XCTAssertEqual(first.invitationStatus, .confirmed)
+        XCTAssertNil(first.dueAt)
+        XCTAssertTrue(store.pendingReminders(at: now).isEmpty)
+        try store.updateItem(id: first.id, title: "吃饭和谈报价", dueAt: nil, scheduleDay: nil,
+                             scheduleText: first.scheduleText, invitationPlace: "我选的餐厅",
+                             address: nil, coordinates: nil, note: "带合同", placeID: nil)
+
+        let refined = try XCTUnwrap(read("12月7日18:00在青屿酒家吃饭，就这么定。", id: 2).first)
+        XCTAssertTrue(try store.importInvitations([early, refined], at: now))
+        let reopened = XiaTodayStore(fileURL: url)
+        let item = try XCTUnwrap(reopened.items.first)
+        XCTAssertEqual(item.id, first.id)
+        XCTAssertEqual(item.evidence, early.evidence)
+        XCTAssertEqual(item.title, "吃饭和谈报价")
+        XCTAssertEqual(item.note, "带合同")
+        XCTAssertEqual(item.invitationPlace, "我选的餐厅")
+        XCTAssertEqual(item.dueAt, date(7, 18))
+        XCTAssertFalse(item.scheduleDateUnverified)
+        XCTAssertEqual(reopened.items.count, 1)
+        XCTAssertEqual(reopened.pendingReminders(at: now).first?.at, date(7, 18))
+        XCTAssertFalse(try reopened.importInvitations([early, refined], at: now))
+    }
+
+    @MainActor
+    func testAcceptsTentativeWithoutInventingDateOrTimer() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = XiaTodayStore(fileURL: directory.appendingPathComponent("today.json"))
+        let now = date(7, 11)
+        let proposal = try XCTUnwrap(read("今晚一起吃饭好吗？").first)
+        XCTAssertFalse(proposal.confirmed)
+        XCTAssertFalse(try store.importInvitations([proposal], at: now))
+        XCTAssertTrue(store.items.isEmpty)
+        XCTAssertEqual(store.invitations.count, 1)
+        try store.confirmInvitation(id: proposal.id, title: proposal.title, dueAt: nil, at: now)
+        XCTAssertTrue(store.invitations.isEmpty)
+        let item = try XCTUnwrap(store.items.first)
+        XCTAssertEqual(item.scheduleText, "今晚")
+        XCTAssertTrue(item.scheduleDateUnverified)
+        XCTAssertNil(item.dueAt)
+        XCTAssertTrue(store.pendingReminders(at: now).isEmpty)
+
+        let manual = XiaInvitation.manualSchedule(in: "今晚和小禾吃饭", now: now, calendar: calendar)
+        XCTAssertEqual(manual.day, calendar.startOfDay(for: now))
+        XCTAssertEqual(manual.text, "今晚")
+        let legacyTyped = try store.add(title: "今晚手动待办")
+        XCTAssertEqual(legacyTyped.scheduleText, "今晚")
+        XCTAssertNil(legacyTyped.dueAt)
+        let optedOut = try store.add(title: "今晚手动待办", details: XiaTodayDetails())
+        XCTAssertNil(optedOut.scheduleText)
+        XCTAssertNil(optedOut.scheduleDay)
+    }
+
+
+    @MainActor
+    func testCannotMergeSeparateChatDateAndKeepsRemoteRequestIdempotentAfterEdits() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = XiaTodayStore(fileURL: directory.appendingPathComponent("today.json"))
+        let now = date(7, 11)
+        let tonight = try XCTUnwrap(read("今晚吃饭，就这么定。").first)
+        let tomorrow = try XCTUnwrap(read("12月8日18:00在青屿酒家吃饭，就这么定。", id: 2).first)
+        XCTAssertTrue(try store.importInvitations([tonight, tomorrow], at: now))
+        XCTAssertEqual(store.items.count, 2)
+
+        let created = try store.add(title: "远程待办", requestID: "agent-example")
+        try store.updateItem(id: created.id, title: "手动更新", dueAt: date(8, 19), scheduleDay: nil,
+                             scheduleText: nil, invitationPlace: "餐厅", address: "一号路", coordinates: nil,
+                             note: "记得出发", placeID: nil)
+        let retry = try store.add(title: "远程待办", requestID: "agent-example")
+        XCTAssertEqual(retry.id, created.id)
+        XCTAssertEqual(retry.note, "记得出发")
+        XCTAssertEqual(retry.dueAt, date(8, 19))
+        XCTAssertThrowsError(try store.add(title: "另一件事", requestID: "agent-example"))
+    }
+
+
+    @MainActor
+    func testExactClockFollowupDoesNotAnchorOldScreenRelativeDate() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let store = XiaTodayStore(fileURL: directory.appendingPathComponent("today.json"))
+        let now = date(7, 11)
+        let early = try XCTUnwrap(read("今晚吃饭，就这么定。").first)
+        let clockOnly = try XCTUnwrap(read("18:00在青屿酒家吃饭，就这么定。", id: 2).first)
+        XCTAssertTrue(try store.importInvitations([early], at: now))
+        let id = try XCTUnwrap(store.items.first?.id)
+        XCTAssertTrue(try store.importInvitations([early, clockOnly], at: now))
+        let item = try XCTUnwrap(store.items.first)
+        XCTAssertEqual(item.id, id)
+        XCTAssertEqual(item.scheduleText, "今晚 18:00")
+        XCTAssertEqual(item.invitationPlace, "青屿酒家")
+        XCTAssertTrue(item.scheduleDateUnverified)
+        XCTAssertNil(item.dueAt)
+        XCTAssertTrue(store.pendingReminders(at: now).isEmpty)
+        XCTAssertEqual(store.items.count, 1)
+    }
+
 }
