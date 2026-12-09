@@ -47,19 +47,25 @@ struct HistoryRecord: Identifiable, Hashable {
 /// The file is unreadable while the iPhone is locked (complete file protection) and is left out of
 /// iCloud and device backups. Nothing in it leaves the phone. Every call runs on one serial queue.
 final class HistoryStore: @unchecked Sendable {
-    static let shared = HistoryStore()
+    static let shared: HistoryStore = {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return HistoryStore(folder: base.appendingPathComponent("History", isDirectory: true)) { app, text in
+            HistoryStore.refreshInvitations(app: app, text: text)
+        }
+    }
 
     private let queue = DispatchQueue(label: "nz.zheha.poki.history-store", qos: .utility)
     private var db: OpaquePointer?
     private var generation = UUID()
     private let folder: URL
     private let file: URL
+    private let invitationRecordKept: @Sendable (String, String) -> Void
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
-    private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        folder = base.appendingPathComponent("History", isDirectory: true)
-        file = folder.appendingPathComponent("history.sqlite")
+    init(folder: URL, invitationRecordKept: @escaping @Sendable (String, String) -> Void = { _, _ in }) {
+        self.folder = folder
+        self.file = folder.appendingPathComponent("history.sqlite")
+        self.invitationRecordKept = invitationRecordKept
     }
 
     // MARK: Opening
@@ -178,10 +184,10 @@ final class HistoryStore: @unchecked Sendable {
     func add(at: Date, app: String, title: String, text: String, tree: Data? = nil) {
         queue.async {
             let packed = tree.flatMap { try? ($0 as NSData).compressed(using: .zlib) as Data }
-            let facts = Self.encoded(XiaHistoryFacts.extract([title, text])) ?? ""
+            let facts = Self.encoded(Self.facts(at: at, app: app, title: title, text: text)) ?? ""
             if self.run("INSERT INTO entries (at, app, title, text, tree, xia_facts) VALUES (?, ?, ?, ?, ?, ?)",
                         [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .text(facts)]) {
-                Self.refreshInvitations(app: app, text: text)
+                self.invitationRecordKept(app, text)
             }
         }
     }
@@ -192,7 +198,8 @@ final class HistoryStore: @unchecked Sendable {
             let metadata = XiaNotificationMetadata(subtitle: receipt.subtitle, sender: receipt.sender,
                                                    conversation: receipt.conversation, timeBasis: receipt.timeBasis,
                                                    preview: receipt.preview)
-            let facts = XiaHistoryFacts.extract([receipt.title, receipt.subtitle, receipt.body].compactMap { $0 })
+            let facts = Self.facts(at: receipt.at, app: receipt.app, title: receipt.title ?? "", text: receipt.body ?? "",
+                                   subtitle: receipt.subtitle, notificationTime: receipt.timeBasis)
             guard let meta = Self.encoded(metadata), let index = Self.encoded(facts) else { return false }
             return self.run("""
                 INSERT INTO entries (at, app, title, text, source, notification_key, notification_meta, xia_facts, notification_preview)
@@ -201,8 +208,18 @@ final class HistoryStore: @unchecked Sendable {
                       .text(receipt.body ?? ""), .text(receipt.id.uuidString), .text(meta), .text(index),
                       .integer(receipt.preview ? 1 : 0)])
         }
-        if kept { Self.refreshInvitations(app: receipt.app, text: receipt.body ?? "") }
+        if kept { invitationRecordKept(receipt.app, receipt.body ?? "") }
         return kept
+    }
+
+    private static func facts(at: Date, app: String, title: String, text: String, subtitle: String? = nil,
+                              notificationTime: XiaNotification.TimeBasis? = nil) -> XiaHistoryFacts {
+        let invitations = XiaInvitation.chatApps.contains(app.lowercased())
+            ? XiaInvitation.summaries(title: title, text: text, observedAt: at, fromNotification: notificationTime != nil,
+                                      reliableRelativeDate: notificationTime == .systemReported)
+            : []
+        let parts = [title, subtitle, text].compactMap { $0 }
+        return XiaHistoryFacts.extract(parts, invitations: invitations)
     }
 
     private static func refreshInvitations(app: String, text: String) {

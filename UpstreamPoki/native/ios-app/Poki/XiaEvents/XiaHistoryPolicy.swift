@@ -62,19 +62,30 @@ struct XiaHistoryFacts: Codable, Hashable, Sendable {
     let fields: [Field]
     let leads: [String]
 
-    static func extract(_ parts: [String]) -> Self {
+    static func extract(_ parts: [String], invitations: [XiaInvitation.Summary] = []) -> Self {
         let text = parts.joined(separator: "\n")
-        let topics = topicTerms.compactMap { label, terms in
+        var topics = topicTerms.compactMap { label, terms in
             terms.contains { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil } ? label : nil
         }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        let fields = fieldRules.compactMap { kind, pattern -> Field? in
+        var fields = fieldRules.compactMap { kind, pattern -> Field? in
             guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive),
                   let match = regex.firstMatch(in: text, range: range),
                   let group = Range(match.range(at: 1), in: text) else { return nil }
             let value = text[group].trimmingCharacters(in: .whitespacesAndNewlines)
             guard !value.isEmpty, kind == "deadline" || value.contains(where: \.isNumber) else { return nil }
             return Field(kind: kind, value: String(value.unicodeScalars.prefix(40)))
+        }
+        var seen: [XiaInvitation.Summary] = []
+        for invitation in invitations where seen.count < 3 && !seen.contains(invitation) {
+            seen.append(invitation)
+            if !topics.contains(invitation.kind) { topics.append(invitation.kind) }
+            fields.append(Field(kind: "appointment_type", value: invitation.kind))
+            fields.append(Field(kind: "appointment_time", value: invitation.timeText.trimmingCharacters(in: .whitespacesAndNewlines)))
+            fields.append(Field(kind: "appointment_place", value: invitation.place))
+            if let dueAt = invitation.dueAt {
+                fields.append(Field(kind: "appointment_due_at", value: dueAt.ISO8601Format()))
+            }
         }
         let leads = topics.contains("发文件") ? ["可能有待发送的文件"] : []
         return Self(topics: topics, fields: fields, leads: leads)

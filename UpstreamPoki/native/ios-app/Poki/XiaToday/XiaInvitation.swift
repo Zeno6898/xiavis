@@ -31,46 +31,79 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
         has(meal, in: text) || has(meeting, in: text)
     }
 
+    struct Summary: Equatable, Sendable {
+        let kind: String
+        let place: String
+        let timeText: String
+        let dueAt: Date?
+    }
+
+    private struct Observed {
+        let summary: Summary
+        let day: Date?
+        let dayText: String
+        let clockKey: String
+        let accepted: Bool
+    }
+
+    static func summaries(title: String, text: String, observedAt: Date, fromNotification: Bool,
+                          reliableRelativeDate: Bool, calendar: Calendar = .current) -> [Summary] {
+        observed(title: title, text: text, at: observedAt, notification: fromNotification,
+                 reliableRelativeDate: reliableRelativeDate, calendar: calendar).map(\.summary)
+    }
+
     static func read(_ entry: HistoryEntry, now: Date, calendar: Calendar = .current) -> [Self] {
-        let text = String(entry.text.prefix(8_192)).precomposedStringWithCanonicalMapping.folding(options: .widthInsensitive, locale: nil)
-        guard mayContainInvite(in: text), !XiaHistoryPolicy.containsCredentials([entry.title, text]) else { return [] }
         let notification = entry.source == "notification"
         let reliableRelativeDate = notification && entry.notification?.timeBasis == .systemReported
         let sourceName = displayName(entry, isNotification: notification)
         let evidence: XiaTodayEvidence = notification
             ? .notification(entryID: entry.id, appBundleID: entry.app, at: entry.at)
             : .history(entryID: entry.id, appBundleID: entry.app, at: entry.at)
+        return observed(title: entry.title, text: entry.text, at: entry.at, notification: notification,
+                        reliableRelativeDate: reliableRelativeDate, calendar: calendar).compactMap { observation in
+            let summary = observation.summary
+            let duration: TimeInterval = 86_400
+            if let dueAt = summary.dueAt {
+                guard dueAt > now, dueAt.timeIntervalSince(now) < 90 * duration else { return nil }
+            } else if let day = observation.day {
+                guard (calendar.dateInterval(of: .day, for: day)?.end ?? day) > now,
+                      day.timeIntervalSince(now) < 90 * duration else { return nil }
+            } else {
+                guard now.timeIntervalSince(entry.at) < 2 * duration else { return nil }
+            }
+            let placeKey = normalize(summary.place)
+            let matchKey = "\(summary.kind)|\(placeKey)|\(observation.clockKey)"
+            let id = summary.dueAt.map { "\(summary.kind)|\(placeKey)|\(Int($0.timeIntervalSince1970 / 60))" }
+                ?? "\(matchKey)|\(calendar.startOfDay(for: observation.day ?? entry.at).timeIntervalSince1970)|\(normalize(observation.dayText))"
+            // A notification preview can omit a nearby caveat. Keep it as a candidate until reviewed.
+            let confirmed = summary.dueAt != nil && observation.accepted && entry.notification?.preview != true
+            let title = sourceName.map { "\(summary.kind) · \($0)" } ?? "\(summary.kind)邀约"
+            let dayEnd = observation.day.flatMap { calendar.dateInterval(of: .day, for: $0)?.end }
+            return Self(id: id, matchKey: matchKey, title: title, place: summary.place, timeText: summary.timeText,
+                        dueAt: summary.dueAt, observedAt: entry.at, expiresAt: summary.dueAt ?? dayEnd ?? entry.at.addingTimeInterval(2 * duration),
+                        evidence: evidence, confirmed: confirmed)
+        }
+    }
+
+    private static func observed(title: String, text rawText: String, at: Date, notification: Bool,
+                                 reliableRelativeDate: Bool, calendar: Calendar) -> [Observed] {
+        let text = String(rawText.prefix(8_192)).precomposedStringWithCanonicalMapping.folding(options: .widthInsensitive, locale: nil)
+        guard mayContainInvite(in: text), !XiaHistoryPolicy.containsCredentials([title, text]) else { return [] }
+        let screenHasChange = !notification && has(invalid, in: text)
         return messageSegments(text, notification: notification).compactMap { message in
             guard mayContainInvite(in: message), !has(invalid, in: message),
                   let place = explicitPlace(in: message), let time = statedClock(in: message) else { return nil }
-            let day = statedDay(in: message, anchor: entry.at, reliableRelativeDate: reliableRelativeDate, calendar: calendar)
+            let day = statedDay(in: message, anchor: at, reliableRelativeDate: reliableRelativeDate, calendar: calendar)
             guard !day.invalid else { return nil }
             let dueAt = day.date.flatMap { date in
                 time.hour.flatMap { hour in exactDate(on: date, hour: hour, minute: time.minute, calendar: calendar) }
             }
-            let duration: TimeInterval = 86_400
-            if let dueAt {
-                guard dueAt > now, dueAt.timeIntervalSince(now) < 90 * duration else { return nil }
-            } else if let date = day.date {
-                guard (calendar.dateInterval(of: .day, for: date)?.end ?? date) > now,
-                      date.timeIntervalSince(now) < 90 * duration else { return nil }
-            } else {
-                guard now.timeIntervalSince(entry.at) < 2 * duration else { return nil }
-            }
             let kind = has(meal, in: message) ? "吃饭" : "见面"
-            let placeKey = normalize(place)
-            let matchKey = "\(kind)|\(placeKey)|\(time.hour ?? time.statedHour):\(time.minute)"
-            let id = dueAt.map { "\(kind)|\(placeKey)|\(Int($0.timeIntervalSince1970 / 60))" }
-                ?? "\(matchKey)|\(calendar.startOfDay(for: day.date ?? entry.at).timeIntervalSince1970)|\(normalize(day.text))"
-            let accepted = !has(unsettled, in: message) && has(settled, in: message)
-            // A notification preview can omit a nearby caveat. Keep it as a candidate until reviewed.
-            let confirmed = dueAt != nil && accepted && entry.notification?.preview != true && (notification || !has(invalid, in: text))
-            let title = sourceName.map { "\(kind) · \($0)" } ?? "\(kind)邀约"
-            let timeText = day.text.isEmpty || time.text.contains(day.text) ? time.text : "\(day.text) \(time.text)"
-            return Self(id: id, matchKey: matchKey, title: title, place: place, timeText: timeText, dueAt: dueAt,
-                        observedAt: entry.at, expiresAt: dueAt ?? day.date.flatMap { calendar.dateInterval(of: .day, for: $0)?.end }
-                            ?? entry.at.addingTimeInterval(2 * duration),
-                        evidence: evidence, confirmed: confirmed)
+            let timeText = statedTimeText(day: day.text, clock: time.text, leadingPeriod: time.leadingPeriod)
+            let summary = Summary(kind: kind, place: place, timeText: timeText, dueAt: dueAt)
+            let accepted = !screenHasChange && !has(unsettled, in: message) && has(settled, in: message)
+            return Observed(summary: summary, day: day.date, dayText: day.text,
+                            clockKey: "\(time.hour ?? time.statedHour):\(time.minute)", accepted: accepted)
         }
     }
 
@@ -105,8 +138,19 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
         return first
     }
 
-    private static func statedClock(in text: String) -> (hour: Int?, statedHour: Int, minute: Int, text: String)? {
-        let readings = matches(clock, in: text).compactMap { match -> (Int?, Int, Int, String)? in
+    private static func statedTimeText(day: String, clock: String, leadingPeriod: String?) -> String {
+        let day = day.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clock = clock.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !day.isEmpty, !clock.localizedCaseInsensitiveContains(day) else { return clock }
+        let repeatedPrefix = leadingPeriod.flatMap { period in
+            day.localizedCaseInsensitiveContains(period) ? clock.range(of: period, options: [.anchored, .caseInsensitive]) : nil
+        }
+        let rest = repeatedPrefix.map { String(clock[$0.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines) } ?? clock
+        return "\(day) \(rest)"
+    }
+
+    private static func statedClock(in text: String) -> (hour: Int?, statedHour: Int, minute: Int, text: String, leadingPeriod: String?)? {
+        let readings = matches(clock, in: text).compactMap { match -> (Int?, Int, Int, String, String?)? in
             guard let range = Range(match.range, in: text), let raw = group(match, 1, in: text), let hour = number(raw), (0...23).contains(hour) else { return nil }
             let minuteText = group(match, 3, in: text) ?? group(match, 4, in: text)
             let minute = minuteText == "半" ? 30 : minuteText.flatMap(Int.init) ?? 0
@@ -127,18 +171,18 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
             else if noon, hour == 12 || hour == 1 { resolved = hour == 12 ? 12 : 13 }
             else if definite, !morning { resolved = hour }
             let phrase = [before, String(text[range]), after].compactMap { $0 }.joined(separator: " ")
-            return (resolved, hour, minute, phrase)
+            return (resolved, hour, minute, phrase, before)
         }
         guard let first = readings.first, readings.allSatisfy({ $0.0 == first.0 && $0.1 == first.1 && $0.2 == first.2 }) else { return nil }
-        return (first.0, first.1, first.2, first.3)
+        return first
     }
 
     private static func statedDay(in text: String, anchor: Date, reliableRelativeDate: Bool,
                                   calendar: Calendar) -> (date: Date?, text: String, invalid: Bool) {
         let dates = matches(explicitDay, in: text)
-        let relative = matches(relativeDay, in: text).compactMap { Range($0.range, in: text).map { String(text[$0]).lowercased() } }
+        let relative = matches(relativeDay, in: text).compactMap { Range($0.range, in: text).map { String(text[$0]) } }
         let weekdays = matches(weekday, in: text)
-        guard dates.count <= 1, Set(relative).count <= 1, weekdays.count <= 1, dates.isEmpty || relative.isEmpty else { return (nil, "", true) }
+        guard dates.count <= 1, Set(relative.map { $0.lowercased() }).count <= 1, weekdays.count <= 1, dates.isEmpty || relative.isEmpty else { return (nil, "", true) }
 
         if let match = dates.first, let range = Range(match.range, in: text) {
             let parsedMonth: Int?
@@ -171,14 +215,15 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
             return (dated, String(text[range]), dated == nil)
         }
 
-        if let word = relative.first {
+        if let phrase = relative.first {
+            let word = phrase.lowercased()
             let tomorrow = ["明天", "明晚", "ngày mai", "tối mai"]
             let dayAfter = ["后天", "後天", "ngày kia"]
             let offset = tomorrow.contains(word) ? 1 : dayAfter.contains(word) ? 2 : 0
             let date = reliableRelativeDate ? calendar.date(byAdding: .day, value: offset, to: anchor) : nil
             if let date, let explicitWeekday = weekdays.first.flatMap({ weekdayValue($0, in: text) }),
                calendar.component(.weekday, from: date) != explicitWeekday { return (nil, "", true) }
-            return (date, word, false)
+            return (date, phrase, false)
         }
         if let match = weekdays.first, let range = Range(match.range, in: text), let target = weekdayValue(match, in: text) {
             let elapsed = (target - calendar.component(.weekday, from: anchor) + 7) % 7

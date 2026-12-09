@@ -105,4 +105,78 @@ final class XiaInvitationTests: XCTestCase {
         XCTAssertEqual(reopened.items.map(\.title), ["和小禾吃饭"])
         XCTAssertEqual(reopened.items.first?.invitationPlace, "松林酒家")
     }
+
+    @MainActor
+    func testPersistedZaloPageIndexesInvitationAndSharesSourceWithSavedTodo() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let history = HistoryStore(folder: directory.appendingPathComponent("History", isDirectory: true))
+        defer {
+            history.close()
+            try? FileManager.default.removeItem(at: directory)
+        }
+
+        let app = "vn.com.vng.zingalo"
+        let at = date(7, 10)
+        let now = date(7, 11)
+        let expectedTime = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 8, hour: 19)))
+        let message = "2026年12月8日晚上7点在青屿酒家吃饭，就这么定。"
+        history.add(at: at, app: app, title: "测试联系人", text: message)
+        let entries = await history.entries(from: at.addingTimeInterval(-1), to: now)
+        let raw = try XCTUnwrap(entries.first)
+        XCTAssertEqual(raw.text, message)
+        XCTAssertEqual(raw.source, "screen")
+
+        let index = await history.indexedHistory(from: at.addingTimeInterval(-1), to: now, before: .max,
+                                                 apps: [app], query: "青屿酒家", limit: 10)
+        let summary = try XCTUnwrap(index.first)
+        XCTAssertEqual(summary.id, raw.id)
+        XCTAssertEqual(summary.source, raw.source)
+        XCTAssertEqual(summary.at, raw.at)
+        XCTAssertEqual(summary.facts.topics, ["吃饭"])
+        let fields = Dictionary(summary.facts.fields.map { ($0.kind, $0.value) }, uniquingKeysWith: { first, _ in first })
+        XCTAssertEqual(summary.facts.fields.count, 4)
+        XCTAssertEqual(fields["appointment_type"], "吃饭")
+        XCTAssertEqual(fields["appointment_place"], "青屿酒家")
+        XCTAssertEqual(fields["appointment_due_at"], expectedTime.ISO8601Format())
+        XCTAssertTrue(fields["appointment_time"]?.contains("晚上") == true)
+        let factsJSON = String(decoding: try JSONEncoder().encode(summary.facts), as: UTF8.self)
+        XCTAssertFalse(factsJSON.contains("测试联系人"))
+        XCTAssertFalse(factsJSON.contains("就这么定"))
+
+        let disallowed = await history.invitationEntries(since: at.addingTimeInterval(-1), notificationApps: [], screenApps: [])
+        XCTAssertTrue(disallowed.isEmpty)
+        let selected = await history.invitationEntries(since: at.addingTimeInterval(-1), notificationApps: [], screenApps: [app])
+        let invitations = selected.flatMap { XiaInvitation.read($0, now: now) }
+        let fileURL = directory.appendingPathComponent("today.json")
+        let store = XiaTodayStore(fileURL: fileURL)
+        XCTAssertTrue(try store.importInvitations(invitations, at: now))
+        let reopened = XiaTodayStore(fileURL: fileURL)
+        let todo = try XCTUnwrap(reopened.items.first)
+        XCTAssertEqual(todo.evidence, .history(entryID: summary.id, appBundleID: app, at: at))
+        XCTAssertEqual(todo.dueAt, expectedTime)
+        XCTAssertEqual(todo.invitationPlace, fields["appointment_place"])
+        XCTAssertFalse(try reopened.importInvitations(invitations, at: now))
+        XCTAssertEqual(reopened.items.count, 1)
+    }
+
+    func testSummaryKeepsUnanchoredRelativeTimeLiteral() throws {
+        let title = "测试联系人"
+        let text = "Tối mai 7 giờ ở Quán Sen ăn tối nhé?"
+        let sources = [
+            (false, false, nil as Date?),
+            (true, false, nil as Date?),
+            (true, true, date(8, 19))
+        ]
+        for (notification, reliable, expectedDate) in sources {
+            let invitations = XiaInvitation.summaries(title: title, text: text, observedAt: date(7, 10),
+                                                       fromNotification: notification, reliableRelativeDate: reliable,
+                                                       calendar: calendar)
+            let summary = try XCTUnwrap(invitations.first)
+            XCTAssertEqual(summary.place, "Quán Sen")
+            XCTAssertEqual(summary.dueAt, expectedDate)
+            let fields = XiaHistoryFacts.extract([title, text], invitations: invitations).fields
+            XCTAssertEqual(fields.first(where: { $0.kind == "appointment_time" })?.value, "Tối mai 7 giờ")
+            XCTAssertEqual(fields.first(where: { $0.kind == "appointment_due_at" })?.value, expectedDate?.ISO8601Format())
+        }
+    }
 }
