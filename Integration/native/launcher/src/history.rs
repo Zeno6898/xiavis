@@ -255,6 +255,17 @@ const FAILING_MAX: Duration = Duration::from_secs(30);
 /// An empty hit test is not proof that an unlocked screen will stay empty.
 const FOREGROUND_RETRY_MAX: Duration = Duration::from_secs(15);
 
+/// A dense page may take the whole snapshot deadline while the app opens.
+/// Give it one new round after settling. The wait is measured from the start
+/// of the previous round, including time already spent on the timed-out read.
+fn after_read_error(snapshot_timeout: bool, failed: u32, elapsed: Duration) -> Duration {
+    if snapshot_timeout && failed == 1 {
+        elapsed.saturating_add(SETTLE)
+    } else {
+        paced(RETRY, failed, FAILING_MAX)
+    }
+}
+
 /// The wait after `slow` rounds in a row that brought nothing new.
 fn paced(interval: Duration, slow: u32, max: Duration) -> Duration {
     interval.saturating_mul(1u32 << slow.min(5)).min(max.max(interval))
@@ -1044,6 +1055,11 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
             trace.subscribe_ms = milliseconds(subscribing.elapsed());
             let looked = async {
                 let seen = direct.see(points, &mut trace, &mut known).await?;
+                // A task or screen lock can arrive while the foreground is being
+                // identified. Every round, including a retry, needs a fresh grant.
+                if RUN.load(Ordering::SeqCst) != me || PAUSED.load(Ordering::SeqCst) {
+                    return Ok(Round::Held);
+                }
                 let look = decide(seen.app(), seen.pid, &policy(), last_read.map(|(pid, read)| (pid, asked.saturating_duration_since(read))), reread);
                 let tree = match look {
                     Look::Read => Some(direct.read(&seen, points, &mut trace, &mut known).await?),
@@ -1186,7 +1202,12 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
                     blind = interval;
                 } else {
                     failing += 1;
-                    blind = paced(RETRY, failing, FAILING_MAX);
+                    let snapshot_timeout = device.is_some() && trace.stage == "snapshot"
+                        && failure.detail.starts_with("no tree at snapshot: no answer to request type ");
+                    if snapshot_timeout {
+                        line["snapshot_timeout"] = true.into();
+                    }
+                    blind = after_read_error(snapshot_timeout, failing, asked.elapsed());
                     if device.is_some() && points.is_none() {
                         // The service's own dump did not come: the next read opens a new tunnel.
                         device = None;
@@ -1898,6 +1919,15 @@ mod tests {
         let said: Vec<Value> = lines.lock().unwrap().iter().filter(|line| line["notice"] == true).cloned().collect();
         assert_eq!(said.len(), 1);
         *POLICY.lock().unwrap() = None;
+    }
+
+    #[test]
+    fn a_busy_snapshot_gets_one_early_round_then_backs_off() {
+        let elapsed = Duration::from_millis(4600);
+        assert_eq!(after_read_error(true, 1, elapsed), elapsed + SETTLE);
+        assert_eq!(after_read_error(true, 2, elapsed), Duration::from_secs(20));
+        assert_eq!(after_read_error(true, 3, elapsed), FAILING_MAX);
+        assert_eq!(after_read_error(false, 1, elapsed), Duration::from_secs(10));
     }
 
     #[test]

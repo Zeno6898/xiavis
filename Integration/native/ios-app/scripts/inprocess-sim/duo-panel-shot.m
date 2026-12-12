@@ -13,6 +13,7 @@
 static NSArray<XCUIScreen *> *panels;
 static long long capturedDisplayID;
 static void (^onScreenCapture)(void);
+static NSString *fixtureMode;
 
 @implementation XCUIScreen
 + (NSArray *)screens { return panels; }
@@ -29,14 +30,44 @@ static void (^onScreenCapture)(void);
 - (NSData *)PNGRepresentation { return self.pixels; }
 @end
 
+@interface ScreenWithScale : XCUIScreen
+@end
+
+@implementation ScreenWithScale
+- (CGFloat)scale { return 3; }
+@end
+
+@interface XCElementSnapshot : NSObject
+@end
+
+@implementation XCElementSnapshot
++ (id)axAttributesForElementSnapshotKeyPaths:(NSArray *)keys isMacOS:(BOOL)isMacOS {
+    NSMutableSet *mapped = [NSMutableSet setWithArray:@[@"XC_kAXXCAttributeElementType", @"XC_kAXXCAttributeFrame"]];
+    if ([keys containsObject:@"displayID"]) {
+        if ([fixtureMode isEqualToString:@"throw-display-key"]) {
+            @throw [NSException exceptionWithName:NSInvalidArgumentException reason:@"Unsupported displayID key path" userInfo:nil];
+        }
+        if ([fixtureMode isEqualToString:@"no-screen-scale"]) [mapped addObject:@"XC_kAXXCAttributeWindowDisplayId"];
+    }
+    return mapped;
+}
+@end
+
 @interface XCPointerEventPath : NSObject
 @property(nonatomic) CGPoint start;
+@property(nonatomic, copy) NSString *typedText;
 - (instancetype)initForTouchAtPoint:(CGPoint)start offset:(double)offset;
+- (instancetype)initForTextInput;
+- (void)typeText:(NSString *)text atOffset:(double)offset typingSpeed:(NSUInteger)speed shouldRedact:(BOOL)redact;
 @end
 @implementation XCPointerEventPath
 - (instancetype)initForTouchAtPoint:(CGPoint)start offset:(double)offset {
     if ((self = [super init])) _start = start;
     return self;
+}
+- (instancetype)initForTextInput { return [super init]; }
+- (void)typeText:(NSString *)text atOffset:(double)offset typingSpeed:(NSUInteger)speed shouldRedact:(BOOL)redact {
+    self.typedText = text;
 }
 - (void)moveToPoint:(CGPoint)point atOffset:(double)offset {}
 - (void)liftUpAtOffset:(double)offset {}
@@ -105,7 +136,9 @@ static void (^onScreenCapture)(void);
 @interface AXNode : NSObject
 @property(nonatomic) int processIdentifier;
 @property(nonatomic) long long elementType;
+@property(nonatomic) long long displayID;
 @property(nonatomic) CGRect frame;
+@property(nonatomic) BOOL hasKeyboardFocus;
 @property(nonatomic, copy) NSString *label;
 @property(nonatomic, copy) NSString *identifier;
 @property(nonatomic, copy) NSArray<AXNode *> *children;
@@ -151,10 +184,11 @@ static void (^onScreenCapture)(void);
 @interface PKInProcess (CompanionTask)
 - (BOOL)beginDuoCompanionTask;
 - (BOOL)bindDuoCompanionTarget;
+- (id)sharedFront:(NSDictionary **)info ax:(id *)ax code:(NSString **)code;
 @end
 
 static XCUIScreen *panel(long long displayID, CGSize grid, CGSize picture, UIColor *color) {
-    XCUIScreen *screen = [XCUIScreen new];
+    XCUIScreen *screen = [fixtureMode isEqualToString:@"no-screen-scale"] ? [XCUIScreen new] : [ScreenWithScale new];
     screen.displayID = displayID;
     screen.bounds = (CGRect){CGPointZero, grid};
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
@@ -428,12 +462,15 @@ static BOOL checkCompanionBindingRetry(PKDisplayGeometry scene, CGSize crop) {
 @interface CoverWeChatFixture : PKInProcess
 @property(nonatomic) PKDisplayGeometry scene;
 @property(nonatomic) BOOL pokiVisible;
+@property(nonatomic, strong) AXNode *foregroundDuringCapture;
 @property(nonatomic, strong) AXNode *wechat;
 @property(nonatomic, strong) AXNode *springBoard;
 @property(nonatomic, strong) AXNode *wechatSnapshot;
 @property(nonatomic, strong) AXNode *springBoardSnapshot;
 @property(nonatomic, copy) NSArray<AXNode *> *activeApps;
+@property(nonatomic, copy) NSArray<NSNumber *> *compatibilityDisplayIDs;
 @property(nonatomic) NSInteger wechatSnapshotCalls;
+@property(nonatomic) BOOL delayFirstWindow;
 @end
 @implementation CoverWeChatFixture
 - (PKDisplayGeometry)sceneDisplayGeometry { return self.scene; }
@@ -444,9 +481,16 @@ static BOOL checkCompanionBindingRetry(PKDisplayGeometry scene, CGSize crop) {
     return [self valueForKey:@"sessions"];
 }
 - (id)accessibilityFor:(uint64_t)generation { return self; }
+- (id)sharedFront:(NSDictionary **)info ax:(id *)ax code:(NSString **)code {
+    if (!self.foregroundDuringCapture) return [super sharedFront:info ax:ax code:code];
+    if (info) *info = @{};
+    if (ax) *ax = self;
+    return self.foregroundDuringCapture;
+}
 - (NSString *)bundleForPID:(int)pid session:(id)session {
     if (pid == self.wechat.processIdentifier) return @"com.tencent.xin";
     if (pid == self.springBoard.processIdentifier) return @"com.apple.springboard";
+    if (pid == getpid() + 14) return @"com.apple.SleepLockScreen";
     return pid == getpid() ? @"local.poki" : @"";
 }
 - (NSArray *)activeApplications { return self.activeApps ?: (self.wechat ? @[self.wechat] : @[]); }
@@ -454,6 +498,20 @@ static BOOL checkCompanionBindingRetry(PKDisplayGeometry scene, CGSize crop) {
 - (id)requestSnapshotForElement:(id)element attributes:(NSArray *)attributes parameters:(NSDictionary *)parameters error:(NSError **)error {
     if (element == self.wechat) {
         self.wechatSnapshotCalls++;
+        if (self.delayFirstWindow && self.wechatSnapshotCalls == 1) {
+            [NSThread sleepForTimeInterval:1.08];
+        }
+        if (self.compatibilityDisplayIDs) {
+            // The real AX client expects mapped geometry attributes even when the display ID uses its raw name.
+            if (![attributes containsObject:@"XC_kAXXCAttributeElementType"] ||
+                ![attributes containsObject:@"XC_kAXXCAttributeFrame"]) return nil;
+            BOOL asked = [attributes containsObject:@"XC_kAXXCAttributeWindowDisplayId"];
+            self.wechatSnapshot.displayID = asked ? self.compatibilityDisplayIDs.firstObject.longLongValue : 0;
+            [self.wechatSnapshot.children enumerateObjectsUsingBlock:^(AXNode *window, NSUInteger index, BOOL *stop) {
+                window.displayID = asked && index + 1 < self.compatibilityDisplayIDs.count
+                    ? self.compatibilityDisplayIDs[index + 1].longLongValue : 0;
+            }];
+        }
         return self.wechatSnapshot;
     }
     if (element == self.springBoard) return self.springBoardSnapshot;
@@ -476,6 +534,227 @@ static CoverWeChatFixture *coverWeChat(PKDisplayGeometry scene) {
     sbRoot.frame = CGRectMake(0, 0, 466, 678);
     runner.springBoardSnapshot = sbRoot;
     return runner;
+}
+
+static PKOutcome *compatibilityTap(PKInProcess *runner, CGPoint point, PKDisplayGeometry geometry) {
+    return [runner touch:@[@[[PKTouchPoint at:point offset:0], [PKTouchPoint at:point offset:0.05]]]
+                 timeout:1 geometry:geometry];
+}
+
+static BOOL checkCompatibilityCompanion(PKDisplayGeometry scene, CGSize crop, BOOL targetRight, NSString *mode) {
+    scene.peer.origin.x = targetRight ? 482 : 0;
+    CompanionFixture *runner = companion(scene);
+    runner.ownOnRight = !targetRight;
+    AXNode *root = [AXNode new], *window = [AXNode new], *field = [AXNode new];
+    root.elementType = 2;
+    window.elementType = 4;
+    field.elementType = 49; // TextField
+    root.frame = window.frame = CGRectMake(0, 0, 375, 667);
+    field.frame = CGRectMake(30, 45, 240, 35);
+    field.label = @"Search";
+    field.hasKeyboardFocus = YES;
+    window.children = @[field];
+    root.children = @[window];
+    runner.snapshot = root;
+
+    NSString *side = targetRight ? @"right" : @"left";
+    if ([mode isEqualToString:@"companion"] && (![runner beginDuoCompanionTask] || ![runner bindDuoCompanionTarget])) return NO;
+    if ([mode isEqualToString:@"selected"] && ![runner selectPane:side code:NULL]) return NO;
+    NSString *stage = [NSString stringWithFormat:@"legacy app in the %@ pane (%@)", side, mode];
+    if (!checkShot(runner, 2, crop, targetRight ? 255 : 0, stage, YES)) return NO;
+    NSString *code = nil;
+    NSString *xml = [runner sourceXML:NULL code:&code];
+    if (![xml containsString:@"screenCoordinates=\"unavailable\""] || [xml containsString:@"width=\"375\""] ||
+        ![xml containsString:@"label=\"Search\" value=\"\" x=\"0\" y=\"0\" width=\"0\" height=\"0\" keyboardFocused=\"true\""] ||
+        !CGRectEqualToRect(runner.viewport, scene.peer)) {
+        NSLog(@"%@ exposed app-local elements or lost the confirmed crop: %@", stage, code);
+        return NO;
+    }
+    ReadySession *session = [runner valueForKey:@"sessions"];
+    if (targetRight && ![mode isEqualToString:@"automatic"]) {
+        // Both a landscape legacy window and a keyboard window spanning the right pane leave
+        // PKCompanionTreeOffset at 0; selectedPaneHasKeyboardFocus must still accept the focused field.
+        root.frame = window.frame = CGRectMake(0, 0, 667, 375);
+        session.gesture = nil;
+        PKOutcome *landscapeType = [runner type:@"Duo" timeout:1];
+        if (landscapeType.delivery != PKDeliverySent || ![session.gesture.path.typedText isEqualToString:@"Duo"]) {
+            NSLog(@"%@ failed typing in landscape legacy window: %@", stage, landscapeType.code);
+            return NO;
+        }
+        root.frame = window.frame = CGRectMake(0, 0, 375, 667);
+        AXNode *keyboardWindow = [AXNode new];
+        keyboardWindow.elementType = 4;
+        keyboardWindow.frame = scene.peer;
+        root.children = @[window, keyboardWindow];
+        session.gesture = nil;
+        PKOutcome *keyboardType = [runner type:@"Right" timeout:1];
+        if (keyboardType.delivery != PKDeliverySent || ![session.gesture.path.typedText isEqualToString:@"Right"]) {
+            NSLog(@"%@ failed typing with right-pane keyboard window: %@", stage, keyboardType.code);
+            return NO;
+        }
+        field.hasKeyboardFocus = NO;
+        session.gesture = nil;
+        PKOutcome *unfocusedType = [runner type:@"No" timeout:1];
+        if (unfocusedType.delivery != PKDeliveryNotSent || ![unfocusedType.code isEqualToString:@"split_view_focus_unconfirmed"] || session.gesture) {
+            NSLog(@"%@ accepted typing without keyboard focus: %@", stage, unfocusedType.code);
+            return NO;
+        }
+        field.hasKeyboardFocus = YES;
+        root.children = @[window];
+        if (!checkShot(runner, 2, crop, 255, [stage stringByAppendingString:@" after typing"], YES)) return NO;
+    }
+    CGPoint point = CGPointMake(targetRight ? 818 : 430, 80);
+    PKOutcome *tap = compatibilityTap(runner, point, runner.displayGeometry);
+    return tap.delivery == PKDeliverySent && session.gesture.displayID == 2 &&
+           CGPointEqualToPoint(session.gesture.path.start, CGPointMake(point.y, 951 - point.x));
+}
+
+static BOOL checkCompatibilityWindow(PKDisplayGeometry coverScene, CGSize innerPixels, CGSize coverPixels) {
+    CoverWeChatFixture *runner = coverWeChat(coverScene);
+    AXNode *root = [AXNode new];
+    root.elementType = 2;
+    root.frame = CGRectMake(0, 0, 375, 667);
+    AXNode *first = [AXNode new], *second = [AXNode new];
+    first.elementType = second.elementType = 4;
+    first.frame = second.frame = root.frame;
+    AXNode *button = [AXNode new];
+    button.elementType = 9;
+    button.frame = CGRectMake(14, 23, 35, 32);
+    button.label = @"Search";
+    AXNode *field = [AXNode new];
+    field.elementType = 49; // TextField
+    field.frame = CGRectMake(30, 45, 240, 35);
+    field.hasKeyboardFocus = YES;
+    field.value = @"Duo";
+    AXNode *emptyField = [AXNode new];
+    emptyField.elementType = 49; // TextField with nil value (real XCElementSnapshot empty field)
+    emptyField.frame = CGRectMake(30, 90, 240, 35);
+    emptyField.label = @"Notes";
+    first.children = @[button, field, emptyField];
+    root.children = @[first, second];
+    runner.wechatSnapshot = root;
+    runner.compatibilityDisplayIDs = @[@2, @2, @2];
+    ReadySession *session = [runner valueForKey:@"sessions"];
+    session.reportedOrientation = UIInterfaceOrientationLandscapeRight;
+    NSString *code = nil;
+    if (!checkShot(runner, 2, innerPixels, 255, @"legacy window on the unfolded inner display", YES)) return NO;
+    NSDictionary *focus = nil;
+    NSString *xml = [runner sourceXML:&focus code:&code];
+    if (![xml containsString:@"screenCoordinates=\"unavailable\""] ||
+        ![xml containsString:@"label=\"Search\" x=\"0\" y=\"0\" width=\"0\" height=\"0\""] ||
+        ![xml containsString:@"label=\"Notes\" value=\"\" x=\"0\" y=\"0\" width=\"0\" height=\"0\""] ||
+        ![xml containsString:@"keyboardFocused=\"true\""] ||
+        ![focus[@"value"] isEqual:@"Duo"] || ![focus[@"width"] isEqual:@0]) {
+        printf("FAIL app-local compatibility coordinates were exposed as screenshot coordinates\n");
+        return NO;
+    }
+
+    AXNode *newForeground = [AXNode new];
+    newForeground.processIdentifier = getpid() + 20;
+    runner.foregroundDuringCapture = newForeground;
+    if ([runner screenshot:&code refreshViewport:YES] || ![code isEqualToString:@"display_changed_during_screenshot"]) return NO;
+    runner.foregroundDuringCapture = nil;
+    if (!checkShot(runner, 2, innerPixels, 255, @"legacy app after the interrupted capture", YES)) return NO;
+
+    AXNode *sleep = [AXNode new];
+    sleep.processIdentifier = getpid() + 14;
+    runner.activeApps = @[runner.springBoard, sleep, runner.wechat];
+    if (!checkShot(runner, 2, innerPixels, 255, @"legacy app with a lingering Sleep Lock Screen process", YES)) return NO;
+    runner.activeApps = nil;
+
+    AXNode *keyboard = [AXNode new], *empty = [AXNode new];
+    keyboard.elementType = empty.elementType = 4;
+    keyboard.frame = CGRectMake(0, 0, 951, 669);
+    root.children = @[first, second, keyboard, empty];
+    runner.compatibilityDisplayIDs = @[@2, @2, @0, @2, @1];
+    if (!checkShot(runner, 2, innerPixels, 255, @"legacy app with keyboard and empty auxiliary windows", YES)) return NO;
+    runner.compatibilityDisplayIDs = @[@2, @2, @0, @1];
+    if ([runner screenshot:NULL refreshViewport:YES]) return NO;
+    root.children = @[first, second];
+    runner.compatibilityDisplayIDs = @[@2, @2, @2];
+
+    XCUIScreen *innerScreen = panels[1];
+    CGRect innerGrid = innerScreen.bounds;
+    innerScreen.bounds = CGRectMake(0, 0, 669, 951);
+    root.frame = first.frame = second.frame = CGRectMake(0, 0, 667, 375);
+    if (!checkShot(runner, 2, innerPixels, 255, @"landscape legacy app with point-sized XCTest bounds", YES)) return NO;
+    innerScreen.bounds = CGRectMake(0, 0, 2006, 2852);
+    if (!checkShot(runner, 2, innerPixels, 255, @"legacy app with rounded XCTest pixel bounds", YES) ||
+        !CGSizeEqualToSize(runner.displayGeometry.bounds.size, CGSizeMake(951, 669))) return NO;
+    innerScreen.bounds = innerGrid;
+    root.frame = first.frame = second.frame = CGRectMake(0, 0, 375, 667);
+    if (!checkShot(runner, 2, innerPixels, 255, @"legacy app with the advertised XCTest pixel grid", YES)) return NO;
+
+    PKDisplayGeometry geometry = runner.displayGeometry;
+    // OCR can select a visible point with the window parked at any horizontal position.
+    for (NSNumber *x in @[@130, @418, @800]) {
+        PKOutcome *tap = compatibilityTap(runner, CGPointMake(x.doubleValue, 260), geometry);
+        if (tap.delivery != PKDeliverySent || session.gesture.displayID != 2 ||
+            !CGPointEqualToPoint(session.gesture.path.start, CGPointMake(409, x.doubleValue))) {
+            printf("FAIL inner compatibility tap did not follow the physical screenshot point\n");
+            return NO;
+        }
+    }
+
+    session.gesture = nil;
+    if (![compatibilityTap(runner, CGPointMake(952, 260), geometry).code isEqualToString:@"outside_target_display"] || session.gesture) return NO;
+
+    runner.wechat.processIdentifier = getpid() + 13;
+    if (compatibilityTap(runner, CGPointMake(418, 260), geometry).delivery != PKDeliveryNotSent || session.gesture) {
+        printf("FAIL a different foreground PID could use the old compatibility screenshot\n");
+        return NO;
+    }
+    if (!checkShot(runner, 2, innerPixels, 255, @"legacy window after a fresh read of the new PID", NO)) return NO;
+    geometry = runner.displayGeometry;
+
+    runner.compatibilityDisplayIDs = @[@2, @2, @1];
+    if (compatibilityTap(runner, CGPointMake(418, 260), geometry).delivery != PKDeliveryNotSent || session.gesture ||
+        [runner screenshot:NULL refreshViewport:NO] != nil) {
+        printf("FAIL conflicting compatibility windows did not invalidate capture and touch\n");
+        return NO;
+    }
+
+    runner.compatibilityDisplayIDs = @[@0, @0, @0];
+    if ([runner screenshot:NULL refreshViewport:NO] != nil) return NO;
+    runner.compatibilityDisplayIDs = @[@2, @2, @2];
+    AXNode *beside = [AXNode new];
+    beside.processIdentifier = getpid() + 12;
+    runner.activeApps = @[runner.wechat, runner.springBoard, beside];
+    if ([runner screenshot:NULL refreshViewport:NO] != nil) return NO;
+    runner.activeApps = nil;
+
+    session.reportedOrientation = UIInterfaceOrientationPortrait;
+    CGSize innerPortrait = CGSizeMake(innerPixels.height, innerPixels.width);
+    NSData *landscape = innerScreen.pixels;
+    innerScreen.pixels = panel(2, innerScreen.bounds.size, innerPortrait, UIColor.whiteColor).pixels;
+    BOOL portrait = checkShot(runner, 2, innerPortrait, 255, @"legacy window on the portrait inner display", NO);
+    CGPoint portraitPoint = CGPointMake(220, 325);
+    PKOutcome *portraitTap = compatibilityTap(runner, portraitPoint, runner.displayGeometry);
+    innerScreen.pixels = landscape;
+    if (!portrait || portraitTap.delivery != PKDeliverySent || session.gesture.displayID != 2 ||
+        !CGPointEqualToPoint(session.gesture.path.start, portraitPoint)) return NO;
+
+    runner.compatibilityDisplayIDs = @[@1, @1, @1];
+    if (!checkShot(runner, 1, coverPixels, 0, @"legacy window on the cover display", NO)) return NO;
+    PKOutcome *coverTap = compatibilityTap(runner, portraitPoint, runner.displayGeometry);
+    if (coverTap.delivery != PKDeliverySent || session.gesture.displayID != 1 ||
+        !CGPointEqualToPoint(session.gesture.path.start, portraitPoint)) return NO;
+    // Install a non-nil workspace directly so selectPane:@"auto" truly exercises setWorkspace:nil,
+    // and assert _duoCompatibilityPID is cleared without relying on pokiVisible = YES.
+    [runner setValue:[NSClassFromString(@"PKWorkspace") new] forKey:@"_workspace"];
+    if (!runner.hasSelectedPane || [[runner valueForKey:@"_duoCompatibilityPID"] intValue] != runner.wechat.processIdentifier) {
+        printf("FAIL workspace-clear regression setup did not retain compatibility PID\n");
+        return NO;
+    }
+    [runner selectPane:@"auto" code:NULL];
+    if (runner.hasSelectedPane || [[runner valueForKey:@"_duoCompatibilityPID"] intValue] != 0 ||
+        [[runner valueForKey:@"_duoPanelGeneration"] unsignedLongLongValue] != 0) {
+        printf("FAIL clearing the selected workspace did not reset _duoCompatibilityPID via setWorkspace:\n");
+        return NO;
+    }
+    runner.pokiVisible = YES;
+    runner.foregroundDuringCapture = newForeground;
+    return checkShot(runner, 1, coverPixels, 0, @"Poki in front after clearing the selected workspace", YES);
 }
 
 static BOOL checkCoverWeChatUnavailableAXFallback(PKDisplayGeometry coverScene, CGSize coverPixels) {
@@ -561,6 +840,10 @@ static BOOL checkCoverPortraitOrientationPNGFallback(PKDisplayGeometry coverScen
     root.frame = CGRectMake(0, 0, 386, 678);
     root.children = @[compat];
     runner.wechatSnapshot = root;
+    if ([fixtureMode isEqualToString:@"omit-display-attribute"]) {
+        runner.delayFirstWindow = YES;
+        onScreenCapture = ^{ [NSThread sleepForTimeInterval:1.15]; };
+    }
     return checkShot(runner, 1, coverPixels, 0, @"cover portrait PNG orientation fallback", NO);
 }
 
@@ -631,8 +914,11 @@ static BOOL checkCompanionTaskHeldPicture(PKDisplayGeometry scene, CGSize crop) 
     return checkShot(runner, 2, crop, 255, @"held AX read preserves the confirmed task pane picture", NO);
 }
 
-int main(void) {
+int main(int argc, const char *argv[]) {
+    // The simulated hardware here is supplied by the fixture, regardless of the host simulator.
+    setenv("SIMULATOR_MODEL_IDENTIFIER", "iPhone19,4", 1);
     @autoreleasepool {
+        fixtureMode = argc > 1 ? [NSString stringWithUTF8String:argv[1]] : @"no-screen-scale";
         CGSize cover = CGSizeMake(1398, 2034), inner = CGSizeMake(2852, 2006);
         panels = @[panel(1, cover, cover, UIColor.blackColor),
                    panel(2, CGSizeMake(2007, 2853), inner, UIColor.whiteColor)];
@@ -653,6 +939,7 @@ int main(void) {
         if (!checkShot(runner, 2, inner, 255, @"unfolded inner landscape", NO)) return 1;
 
         XCUIScreen *active = panels[1];
+        NSData *innerFullScreen = active.pixels;
         UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
         format.scale = 1;
         format.opaque = YES;
@@ -691,10 +978,14 @@ int main(void) {
         BOOL switchBeforeRead = checkCompanionAfterSwitch(geometry, crop, YES);
         BOOL bindingRetry = checkCompanionBindingRetry(geometry, crop);
         BOOL heldTaskPicture = checkCompanionTaskHeldPicture(geometry, crop);
+        BOOL legacyCompanionLeft = checkCompatibilityCompanion(geometry, crop, NO, @"companion");
+        BOOL legacyCompanionRight = checkCompatibilityCompanion(geometry, crop, YES, @"companion");
+        BOOL legacyAuto = checkCompatibilityCompanion(geometry, crop, NO, @"automatic");
+        BOOL legacySelected = checkCompatibilityCompanion(geometry, crop, YES, @"selected");
         PKDisplayGeometry coverGeometry = {.bounds = CGRectMake(0, 0, 466, 678),
             .peer = CGRectNull, .nativeSize = cover, .toFixed = CGAffineTransformIdentity,
             .orientation = UIInterfaceOrientationPortrait, .routesDisplay = YES};
-        __block BOOL coverFallback = NO, coverCompatLayout = NO, coverPortraitPNG = NO, coverLaunch = NO, coverHandoff = NO;
+        __block BOOL coverFallback = NO, coverCompatLayout = NO, coverPortraitPNG = NO, coverLaunch = NO, coverHandoff = NO, innerCompatibility = NO;
         dispatch_semaphore_t coverDone = dispatch_semaphore_create(0);
         dispatch_async(dispatch_queue_create("duo.cover.test", DISPATCH_QUEUE_SERIAL), ^{
             coverFallback = checkCoverWeChatUnavailableAXFallback(coverGeometry, cover);
@@ -702,11 +993,14 @@ int main(void) {
             coverPortraitPNG = checkCoverPortraitOrientationPNGFallback(coverGeometry, cover);
             coverLaunch = checkCoverLaunchSkipsAXSnapshotAndIgnoresTransientLandscape(coverGeometry);
             coverHandoff = checkCoverSceneToBackgroundHandoffDuringScreenshot(coverGeometry, cover);
+            active.pixels = innerFullScreen;
+            innerCompatibility = checkCompatibilityWindow(coverGeometry, inner, cover);
             dispatch_semaphore_signal(coverDone);
         });
         dispatch_semaphore_wait(coverDone, DISPATCH_TIME_FOREVER);
         return launchPlacement && recoveredEdge && picture && inset && activation && opensCalculator && afterSwitch &&
-            switchBeforeRead && bindingRetry && heldTaskPicture && coverFallback && coverCompatLayout &&
-            coverPortraitPNG && coverLaunch && coverHandoff ? 0 : 1;
+            switchBeforeRead && bindingRetry && heldTaskPicture && legacyCompanionLeft && legacyCompanionRight &&
+            legacyAuto && legacySelected && coverFallback && coverCompatLayout &&
+            coverPortraitPNG && coverLaunch && coverHandoff && innerCompatibility ? 0 : 1;
     }
 }

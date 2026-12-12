@@ -18,6 +18,14 @@ final class XiaHistoryIntegrationTests: XCTestCase {
         if FileManager.default.fileExists(atPath: folder.path) { try FileManager.default.removeItem(at: folder) }
     }
 
+    @MainActor
+    func testBusyScreenRequiresAnOpenTunnelAndFailedSnapshot() {
+        XCTAssertTrue(HistoryCapture.isBusySnapshot(["ok": false, "tunnel": true, "snapshot_timeout": true]))
+        XCTAssertFalse(HistoryCapture.isBusySnapshot(["ok": false, "tunnel": false, "snapshot_timeout": true]))
+        XCTAssertFalse(HistoryCapture.isBusySnapshot(["ok": false, "tunnel": true]))
+        XCTAssertFalse(HistoryCapture.isBusySnapshot(["ok": true, "tunnel": true, "snapshot_timeout": true]))
+    }
+
     func testPruningInvalidatesOldGenerationButIdlePruneDoesNot() async {
         let old = Date().addingTimeInterval(-4 * 86_400)
         store.add(at: old, app: "com.tencent.xin", title: "Demo", text: "Synthetic record")

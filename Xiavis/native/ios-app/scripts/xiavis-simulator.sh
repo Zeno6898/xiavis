@@ -80,6 +80,7 @@ cleanup() {
 trap cleanup EXIT
 xcrun simctl boot "$device"
 xcrun simctl bootstatus "$device" -b
+bash native/ios-app/scripts/inprocess-sim/duo-panel-shot.sh "$device"
 build_dir="$RUNNER_TEMP/xiavis-simulator-build"
 xcodebuild -quiet build \
   -project native/ios-app/PokiExternal.xcodeproj -scheme Poki -configuration Debug \

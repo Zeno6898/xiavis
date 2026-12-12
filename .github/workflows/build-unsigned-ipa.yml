@@ -153,7 +153,7 @@ jobs:
         run: swift test
 
       - name: Test concurrent memory saves and Xiavis permissions
-        run: swift test --package-path native/ios/PokiCore --filter 'MemoryPagesTests|XiaAccessTests|LookDoTests'
+        run: swift test --package-path native/ios/PokiCore --filter 'MemoryPagesTests|XiaAccessTests|XiaDenseReadTests|LookDoTests|LocalRunnerTests'
 
       - name: Build unsigned Release app
         if: env.XIAVIS_SIM_ONLY != 'true'

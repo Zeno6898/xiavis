@@ -708,6 +708,10 @@ final class HistoryCapture: ObservableObject {
         !cellularRefused && (!recoveryConfigured || !inForeground)
     }
 
+    static func isBusySnapshot(_ line: [String: Any]) -> Bool {
+        line["ok"] as? Bool == false && line["tunnel"] as? Bool == true && line["snapshot_timeout"] as? Bool == true
+    }
+
     private func tracksDisconnect(_ model: AppModel) -> Bool {
         Self.tracksDisconnect(cellularRefused: model.loopback.cellularRefused,
                               recoveryConfigured: loopbackBlocked && model.canAutoRecoverLoopback,
@@ -919,7 +923,7 @@ final class HistoryCapture: ObservableObject {
             return
         }
         if line["paused"] as? Bool == true { return }
-        // A read the launcher could not make: its tunnel is down and it is opening another.
+        // A slow page and a lost tunnel need different recovery paths.
         let error = line["error"] as? String ?? ""
         if line["ok"] as? Bool == true {
             // A look that read no screen (the same app as a moment ago, or one that is left out)
@@ -929,6 +933,12 @@ final class HistoryCapture: ObservableObject {
             sayCount()
             working()
             count(line)
+        } else if Self.isBusySnapshot(line) {
+            // The launcher will identify the foreground app again. No page was
+            // recovered yet, so do not advance lastReadAt or announce a disconnect.
+            nativeReadState = .findingForeground
+            working()
+            say("read deferred: busy snapshot")
         } else if error.contains("no point of the screen") {
             nativeReadState = line["tunnel"] as? Bool == true ? .findingForeground : .waiting
             // The connection answered and found no app at the points read (a system screen over

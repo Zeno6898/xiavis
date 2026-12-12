@@ -98,6 +98,12 @@ public final class LocalRunner: HTTPTransport, @unchecked Sendable {
             o["busy"] = ["request": .string(oldest.what), "seconds": .number((oldest.seconds * 10).rounded() / 10)]
             value = .object(o)
         }
+        // A timed-out capture can still be on its own queue. Report it separately so that a
+        // reader can wait to take a fresh picture without blocking input or changing the watchdog.
+        if let picture = s.heldPicture, t - picture.since < heldFor, case .object(var o) = value {
+            o["pictureBusy"] = true
+            value = .object(o)
+        }
         return (200, (["value": value] as JSON).data())
     }
 
