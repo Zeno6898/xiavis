@@ -27,6 +27,8 @@ struct HomeBackdrop: View {
     var working: Bool
     /// Stands still at rest, for laying a screenshot beside the design (`-pokiChat backdrop`).
     var frozen = false
+    /// Pauses mesh drift during high-priority interactions such as typing or keyboard animations.
+    var paused = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -41,7 +43,7 @@ struct HomeBackdrop: View {
     var body: some View {
         let dark = scheme == .dark
         let strained = DeviceStrain.shared.resting
-        let resting = reduceMotion || frozen || strained || PerfSwitch.on(.backdropStill)
+        let resting = reduceMotion || frozen || paused || strained || PerfSwitch.on(.backdropStill)
         let seen = shown && scenePhase == .active && !covered
         let breathing = home && !resting && seen ? 1.0 : 0
         ZStack(alignment: .bottom) {
@@ -234,7 +236,8 @@ private struct DriftingMesh: View, Animatable {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: drift <= 0)) { context in
+        let interval = mesh.period > 10 ? 1.0 / 12 : 1.0 / 30
+        TimelineView(.animation(minimumInterval: interval, paused: drift <= 0)) { context in
             let t = BackdropClock.fixed ?? context.date.timeIntervalSinceReferenceDate
             let _ = BackdropLog.note(mesh.period, t, drift)
             mesh.gradient(at: t, drift: drift, dark: dark)

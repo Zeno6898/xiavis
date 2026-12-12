@@ -1,43 +1,69 @@
-name: Build xiavis preview
+name: Build xiavis
 
 on:
   workflow_dispatch:
     inputs:
       edition:
-        description: Private app edition
+        description: Build target
+        required: true
         type: choice
-        options: [full, lab]
+        options: [full, simulator]
         default: full
 
 permissions:
   contents: read
 
+concurrency:
+  group: xiavis-manual
+  cancel-in-progress: false
+
 jobs:
   build:
-    if: ${{ github.event.repository.private == true && inputs.edition != 'lab' && !contains(github.event.head_commit.message, '[poki-history-preview]') }}
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.event.repository.visibility == 'public' &&
+      github.event.repository.private == false &&
+      github.repository_id == '1486544989' &&
+      github.ref == 'refs/heads/main' &&
+      (inputs.edition == 'full' || inputs.edition == 'simulator')
     runs-on: xcode-27
     timeout-minutes: 90
     env:
       XIA_VERSION: 0.3.1
-      XIAVIS_SIM_ONLY: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[simulator only]') }}
+      XIAVIS_SIM_ONLY: ${{ inputs.edition == 'simulator' }}
       XIA_BUNDLE_ID: local.xiaminger.ios
       XIA_APP_GROUP: group.local.xiaminger.ios
     defaults:
       run:
         shell: bash
-        working-directory: UpstreamPoki
+        working-directory: build/UpstreamPoki
     steps:
-      - name: Check repository visibility
+      - name: Verify public visibility
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility')" = private
+          test "$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility')" = public
 
       - name: Check out source
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
+
+      - name: Use Node 24 for offline checks
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Check source boundaries and prepare the isolated tree
+        working-directory: .
+        run: |
+          python3 Scripts/check_public.py
+          python3 Scripts/poki_layers.py --output build/UpstreamPoki
+          python3 Scripts/check-xiavis-history.py
+          node Scripts/check-xiavis-walkthrough.js
+          node --test build/UpstreamPoki/deploy/cf-relay/test/xiavis-offline.mjs
 
       - name: Select the Duo SDK and Metal toolchain
         id: toolchain
@@ -75,8 +101,8 @@ jobs:
         id: launcher
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: UpstreamPoki/native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
-          key: xia-launcher-ios-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('UpstreamPoki/native/launcher/**', 'UpstreamPoki/native/patches/**', 'UpstreamPoki/desktop/**', 'UpstreamPoki/config/release-source.json', 'UpstreamPoki/deploy/cf-relay/worker.js') }}
+          path: build/UpstreamPoki/native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
+          key: public-launcher-v1-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('build/UpstreamPoki/native/launcher/**', 'build/UpstreamPoki/native/patches/**', 'build/UpstreamPoki/desktop/**', 'build/UpstreamPoki/config/release-source.json', 'build/UpstreamPoki/deploy/cf-relay/worker.js') }}
 
       - name: Build device launcher library
         if: env.XIAVIS_SIM_ONLY != 'true' && steps.launcher.outputs.cache-hit != 'true'
@@ -89,7 +115,7 @@ jobs:
         if: env.XIAVIS_SIM_ONLY != 'true' && steps.launcher.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
-          path: UpstreamPoki/native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
+          path: build/UpstreamPoki/native/launcher/target/aarch64-apple-ios/release/libpoki_launcher.a
           key: ${{ steps.launcher.outputs.cache-primary-key }}
 
       - name: Cache device voice library
@@ -98,9 +124,9 @@ jobs:
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
-            UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a.sha256
-          key: xia-codex-voice-ios-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('UpstreamPoki/native/codex-voice/**') }}
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a.sha256
+          key: public-voice-v1-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('build/UpstreamPoki/native/codex-voice/**') }}
 
       - name: Build device voice library
         if: env.XIAVIS_SIM_ONLY != 'true' && steps.voice.outputs.cache-hit != 'true'
@@ -111,8 +137,8 @@ jobs:
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
-            UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a.sha256
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios/target/aarch64-apple-ios/release/libpoki_codex_voice.a.sha256
           key: ${{ steps.voice.outputs.cache-primary-key }}
 
       - name: Generate the external connection project
@@ -127,7 +153,7 @@ jobs:
         run: swift test
 
       - name: Test concurrent memory saves and Xiavis permissions
-        run: swift test --package-path native/ios/PokiCore --filter 'MemoryPagesTests|XiaAccessTests'
+        run: swift test --package-path native/ios/PokiCore --filter 'MemoryPagesTests|XiaAccessTests|LookDoTests'
 
       - name: Build unsigned Release app
         if: env.XIAVIS_SIM_ONLY != 'true'
@@ -193,186 +219,40 @@ jobs:
           printf 'Source commit %s\niPhoneOS SDK %s\nVersion %s (%s)\n' \
             "$GITHUB_SHA" "$XIA_IOS_SDK" "$XIA_VERSION" "$GITHUB_RUN_NUMBER" > BUILD.txt
           xcodebuild -version >> BUILD.txt
-          cp "$GITHUB_WORKSPACE/UpstreamPoki/native/ios-app/PokiExternal.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved" SwiftPackages.resolved
 
       - name: Restore simulator libraries
         id: simulator-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
-            UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
-            UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
-          key: xiavis-simulator-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('UpstreamPoki/native/launcher/**', 'UpstreamPoki/native/patches/**', 'UpstreamPoki/native/codex-voice/**', 'UpstreamPoki/desktop/**', 'UpstreamPoki/config/release-source.json', 'UpstreamPoki/deploy/cf-relay/worker.js') }}
+            build/UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
+          key: public-simulator-v1-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('build/UpstreamPoki/native/launcher/**', 'build/UpstreamPoki/native/patches/**', 'build/UpstreamPoki/native/codex-voice/**', 'build/UpstreamPoki/desktop/**', 'build/UpstreamPoki/config/release-source.json', 'build/UpstreamPoki/deploy/cf-relay/worker.js') }}
 
       - name: Test xiavis on an iPhone Duo simulator
         id: duo-simulator
         run: bash native/ios-app/scripts/xiavis-simulator.sh
-
-      - name: Upload simulator screenshot
-        if: always() && steps.duo-simulator.outputs.screen == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: xiavis-duo-simulator
-          path: ${{ runner.temp }}/xiavis-duo.png
-          if-no-files-found: error
-          retention-days: 3
 
       - name: Save simulator libraries
         if: steps.duo-simulator.outputs.libraries == 'true' && steps.simulator-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: |
-            UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
-            UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
-            UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
+            build/UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
           key: ${{ steps.simulator-cache.outputs.cache-primary-key }}
 
-      - name: Upload private workflow artifact
+      - name: Upload unsigned device package
         if: env.XIAVIS_SIM_ONLY != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xiavis-unsigned-iOS
-          path: ${{ runner.temp }}/xia-senses-artifacts/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 3
-
-  poki-history-preview:
-    if: ${{ github.event.repository.private == true && (inputs.edition == 'lab' || contains(github.event.head_commit.message, '[poki-history-preview]')) }}
-    runs-on: xcode-27
-    timeout-minutes: 90
-    env:
-      POKI_SOURCE_SHA: 794f2325079e43cf5602d40ab9d2987803773634
-      XIA_VERSION: 0.5.4
-      XIA_BUNDLE_ID: local.xiaminger.ios.beta
-      XIA_APP_GROUP: group.local.xiaminger.ios.beta
-    steps:
-      - name: Check out the exact Poki 0.5.4 Beta 1 source
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          repository: JosssphZhou/poki
-          ref: 794f2325079e43cf5602d40ab9d2987803773634
-          persist-credentials: false
-
-      - name: Check out the private preview patch
-        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
-        with:
-          ref: ${{ github.sha }}
-          path: private-preview
-          persist-credentials: false
-
-      - name: Apply the verified preview patch
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$POKI_SOURCE_SHA"
-          test "$(git -C private-preview rev-parse HEAD)" = "$GITHUB_SHA"
-          python3 private-preview/PokiHistoryPreview/prepare.py .
-
-      - name: Test foreground capture and screen handling before packaging
-        shell: bash
-        run: swift test --package-path native/ios/PokiCore --filter 'ForegroundHistoryTests|PerformanceContractTests|LookDoTests'
-
-      - name: Set the isolated Lab build number
-        id: preview-version
-        shell: bash
-        run: |
-          printf 'build=%s\n' "$((3000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
-
-      - name: Build the external unsigned preview
-        uses: ./.github/actions/build-ipa
-        with:
-          version: ${{ env.XIA_VERSION }}
-          build: ${{ steps.preview-version.outputs.build }}
-          editions: external
-
-      - name: Run focused tests on the iPhone Duo simulator
-        shell: bash
-        run: |
-          set -euo pipefail
-          read -r runtime model < <(xcrun simctl list -j | python3 -c '
-          import json, sys
-          data = json.load(sys.stdin)
-          model = next((item["identifier"] for item in data["devicetypes"] if item["name"] == "iPhone Duo"), None)
-          runtimes = [item for item in data["runtimes"] if item.get("isAvailable")
-                      and item["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
-          def version(item):
-              return tuple(map(int, item["version"].split(".")))
-          for runtime in sorted(runtimes, key=version, reverse=True):
-              supported = runtime.get("supportedDeviceTypes", [])
-              if model and version(runtime) >= (27, 1) and (not supported or any(item["identifier"] == model for item in supported)):
-                  print(runtime["identifier"], model)
-                  break
-          else:
-              sys.exit("No compatible iPhone Duo simulator runtime is available")
-          ')
-
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
-          rustup target add aarch64-apple-ios-sim
-          native/launcher/fetch-idevice.sh
-          cargo build --release --locked --target aarch64-apple-ios-sim --manifest-path native/launcher/Cargo.toml
-          native/codex-voice/build.sh build aarch64-apple-ios-sim
-
-          device="$(xcrun simctl create 'xiavis history preview' "$model" "$runtime")"
-          cleanup() {
-            xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
-            xcrun simctl delete "$device" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          xcodebuild test -project native/ios-app/PokiExternal.xcodeproj -scheme Poki \
-            -configuration Debug -destination "id=$device" -derivedDataPath "$RUNNER_TEMP/poki-history-sim" \
-            -parallel-testing-enabled NO -only-testing:PokiTests/TodaySummaryTests \
-            -only-testing:PokiUITests/TodayTasksNavigationUITests \
-            CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
-            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER=
-
-      - name: Verify the separate app identity and unsigned package
-        shell: bash
-        env:
-          XIA_BUILD: ${{ steps.preview-version.outputs.build }}
-        run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import os
-          import plistlib
-          from zipfile import ZipFile
-
-          bundle = os.environ["XIA_BUNDLE_ID"]
-          group = os.environ["XIA_APP_GROUP"]
-          with ZipFile("out/Poki-external-unsigned.ipa") as ipa:
-              app = "Payload/Poki.app"
-              widget = app + "/PlugIns/PokiWidgets.appex"
-              for path, identifier in ((app, bundle), (widget, bundle + ".widgets")):
-                  info = plistlib.loads(ipa.read(path + "/Info.plist"))
-                  assert info["CFBundleIdentifier"] == identifier
-                  assert info["PokiAppGroup"] == group
-                  assert info["CFBundleShortVersionString"] == os.environ["XIA_VERSION"]
-                  assert info["CFBundleVersion"] == os.environ["XIA_BUILD"]
-                  assert path + "/" + info["CFBundleExecutable"] in ipa.namelist()
-                  assert path + "/embedded.mobileprovision" not in ipa.namelist()
-                  assert not any(file.startswith(path + "/_CodeSignature/") for file in ipa.namelist())
-              info = plistlib.loads(ipa.read(app + "/Info.plist"))
-              assert info["CFBundleDisplayName"] == "xiavis Lab"
-              schemes = {scheme for item in info["CFBundleURLTypes"] for scheme in item["CFBundleURLSchemes"]}
-              assert schemes == {"xiavisbeta"}
-          PY
-          (cd out && shasum -a 256 -c SHA256SUMS)
-          printf 'Private source %s\nPoki source %s\nVersion %s (%s)\n' \
-            "$GITHUB_SHA" "$POKI_SOURCE_SHA" "$XIA_VERSION" "$XIA_BUILD" > out/BUILD.txt
-
-      - name: Upload the tested private preview
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: xiavis-lab-poki-0.5.4-beta.1
           path: |
-            out/Poki-external-unsigned.ipa
-            out/Poki-signing.zip
-            out/SHA256SUMS
-            out/BUILD.txt
+            ${{ runner.temp }}/xia-senses-artifacts/xiavis-unsigned.ipa
+            ${{ runner.temp }}/xia-senses-artifacts/xiavis-unsigned.ipa.sha256
+            ${{ runner.temp }}/xia-senses-artifacts/BUILD.txt
           if-no-files-found: error
           compression-level: 0
-          retention-days: 3
+          retention-days: 1

@@ -1,6 +1,6 @@
 # Xiavis 与 Poki 0.5.4 Beta 1
 
-2026-12-12 · 私有预览
+2026-12-12 · 完整版与本地实验版
 
 ## 安装选择
 
@@ -8,7 +8,7 @@
 
 | 能力 | xiavis 0.3.1 完整版 | xiavis Lab |
 | --- | --- | --- |
-| 上游 | 原有定制工程，移入新版感知修复 | [Poki 0.5.4 Beta 1，build 3043](https://github.com/JosssphZhou/poki/releases/tag/app-0.5.4-beta.1) 加独立补丁 |
+| 上游 | 分层工程，选取移植至 0.5.5 预览版 3046 的部分改动 | [Poki 0.5.4 Beta 1，build 3043](https://github.com/JosssphZhou/poki/releases/tag/app-0.5.4-beta.1) 加独立补丁 |
 | 入口 | 今天、感知、地点、行程 | Poki 感知里的「今天」 |
 | 待办 | 原有 XiaToday/today.json，保留手动事项和已确认的提醒 | Today/tasks.json，未确认的候选仅在内存中 |
 | 外部工具 | 摘要、临时授权原文、待办读写，禁止控机 | 沿用 Poki 的控机与分享权限，不提供完整版待办工具 |
@@ -44,7 +44,7 @@ Lab 固定在 [794f232](https://github.com/JosssphZhou/poki/tree/794f2325079e43c
 
 ## 构建与复核
 
-在私有仓库的 Build xiavis preview 工作流选择本分支。默认 `full` 走完整工程，`lab` 走独立上游工作树。完整版所在机器缺少 Duo 模拟器时，构建记录会写明未运行，届时只能核对未签名设备包。任何 IPA 仍须用自己的签名安装。保留 `UpstreamPoki/LICENSE`、第三方声明及上游版权信息。
+公开工作流 `Build xiavis` 仅支持 `main` 的完整版或模拟器。若完整版运行时缺少 Duo 模拟器，构建报告会标明跳过。Lab 仅供独立本地试验。任何 IPA 仍须用自己的签名安装。保留 `UpstreamPoki/LICENSE`、第三方声明及上游版权信息。
 
 用一次性工作树复现 Lab 源码准备步骤。脚本要求上游固定提交，并会改动该工作树。
 
@@ -52,7 +52,8 @@ Lab 固定在 [794f232](https://github.com/JosssphZhou/poki/tree/794f2325079e43c
 git clone --depth 1 --branch app-0.5.4-beta.1 https://github.com/JosssphZhou/poki.git ../xiavis-lab
 python3 PokiHistoryPreview/prepare.py ../xiavis-lab
 swift test --package-path ../xiavis-lab/native/ios/PokiCore --filter 'ForegroundHistoryTests|PerformanceContractTests|LookDoTests'
-swift test --package-path UpstreamPoki/native/ios/PokiCore --filter 'MemoryPagesTests|XiaAccessTests'
+python3 Scripts/poki_layers.py --output build/UpstreamPoki
+swift test --package-path build/UpstreamPoki/native/ios/PokiCore --filter 'MemoryPagesTests|XiaAccessTests'
 swift test
 ```
 
@@ -66,7 +67,7 @@ swift test
 
 ## 本地构建与离线复核
 
-以下命令在私有仓库根目录执行，使用当前 Git 提交中的完整版工程，Lab 会另取已锁定的上游版本。源码检查不需要 GitHub Actions 配额。首次获取上游和依赖仍需联网。
+以下命令在仓库根目录执行，使用当前 Git 提交中的完整版工程，Lab 会另取已锁定的上游版本。源码检查不需要 GitHub Actions 配额。首次获取上游和依赖仍需联网。
 
 ```bash
 bash Scripts/build-xiavis.sh full --check

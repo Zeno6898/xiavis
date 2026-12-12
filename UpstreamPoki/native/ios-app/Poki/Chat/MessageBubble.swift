@@ -119,14 +119,20 @@ struct MessageBubble: View {
 @MainActor
 private enum AnswerMarkdown {
     private static let pendingLink = URL(string: "poki-pending-link:")!
-    /// Each answer is parsed once: the conversation redraws on every key typed in the message field.
+    /// Each answer is parsed once: evicts the oldest batch instead of clearing the whole cache at 300.
     private static var cache: [String: AttributedString] = [:]
+    private static var cacheOrder: [String] = []
 
     static func render(_ source: String) -> AttributedString {
         if let done = cache[source] { return done }
         let result = parse(source)
-        if cache.count >= 300 { cache.removeAll(keepingCapacity: true) }
+        if cache.count >= 300 {
+            let dropCount = min(50, cacheOrder.count)
+            for key in cacheOrder.prefix(dropCount) { cache.removeValue(forKey: key) }
+            cacheOrder.removeFirst(dropCount)
+        }
         cache[source] = result
+        cacheOrder.append(source)
         return result
     }
 
@@ -352,15 +358,21 @@ private enum AnswerBlocks {
         case table([RawTableColumnAlignment], [RawTableRow])
     }
 
-    /// Each answer is cut once: the conversation redraws on every key typed in the message field.
+    /// Each answer is cut once: evicts the oldest batch instead of clearing the whole cache at 300.
     private static var cache: [String: [Block]] = [:]
+    private static var cacheOrder: [String] = []
 
     static func blocks(_ source: String) -> [Block] {
         if let done = cache[source] { return done }
         let markdown = source.replacingOccurrences(of: "\r\n", with: "\n")
         let result = split(markdown)
-        if cache.count >= 300 { cache.removeAll(keepingCapacity: true) }
+        if cache.count >= 300 {
+            let dropCount = min(50, cacheOrder.count)
+            for key in cacheOrder.prefix(dropCount) { cache.removeValue(forKey: key) }
+            cacheOrder.removeFirst(dropCount)
+        }
         cache[source] = result
+        cacheOrder.append(source)
         return result
     }
 
@@ -555,9 +567,7 @@ extension View {
     func chatSurface<S: InsettableShape>(_ shape: S, edge: Color? = nil) -> some View {
         background(Color(.secondarySystemGroupedBackground), in: shape)
             .overlay(shape.strokeBorder(edge ?? Tint.ring.opacity(0.5), lineWidth: edge == nil ? 0.5 : 1))
-            // One flat layer cut to its outline (as your bubble), under the shadow.
             .clipShape(shape)
-            .compositingGroup()
             .shadow(color: Tint.bubbleShadow, radius: 6, y: 2)
             .contentShape(.contextMenuPreview, shape)
             .contentShape(.interaction, shape)

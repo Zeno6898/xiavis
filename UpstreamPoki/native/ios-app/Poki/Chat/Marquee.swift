@@ -29,6 +29,8 @@ struct Marquee<Content: View>: UIViewRepresentable {
     var start: CGFloat = 0
     /// Points over which each end of the row fades out; 0 cuts it at its edges.
     var edgeFade: CGFloat = 0
+    /// Content signature used to skip redundant hosting-view rebuilds during unrelated parent updates.
+    var signature: AnyHashable? = nil
     /// Goes by itself. False (Reduce Motion, Low Power Mode, the keyboard up) lets it come to rest; a
     /// finger still moves it.
     var running = true
@@ -51,7 +53,7 @@ struct Marquee<Content: View>: UIViewRepresentable {
 
     private func apply(to view: MarqueeScrollView) {
         let content = content, spacing = spacing, loops = loops, glassDeferred = glassDeferred
-        view.configure(spacing: spacing, loops: loops) { copies in
+        view.configure(spacing: spacing, loops: loops, glassDeferred: glassDeferred, signature: signature) { copies in
             AnyView(HStack(spacing: spacing) {
                 ForEach(0..<copies, id: \.self) { _ in
                     HStack(spacing: spacing) { content }.glassGroupIf(PillLook.live, spacing: spacing)
@@ -84,9 +86,7 @@ final class MarqueeScrollView: UIScrollView {
     var start: CGFloat = 0
     var edgeFade: CGFloat = 0 { didSet { if edgeFade != oldValue { setNeedsLayout() } } }
     private(set) var stripHeight: CGFloat = 48
-    /// The ends' fade (ESP-474). A mask SwiftUI puts around the row fades the pills' words but not
-    /// their glass, which stood cut off at the screen's edges; on this view's own layer it fades both.
-    /// It is laid over the visible part, so it stays where it is while the row goes by under it.
+    /// The ends' fade: laid over the visible part so it stays where it is while the row goes by under it.
     private let fade: CAGradientLayer = {
         let fade = CAGradientLayer()
         fade.startPoint = CGPoint(x: 0, y: 0.5)
@@ -102,6 +102,9 @@ final class MarqueeScrollView: UIScrollView {
     private var make: ((Int) -> AnyView)?
     private var spacing: CGFloat = 8
     private var loops = true
+    private var lastGlassDeferred = false
+    private var lastSignature: AnyHashable?
+    private var hasConfigured = false
     private var copies = 4
     /// One content's width and the space after it: the distance after which the row looks the same.
     private var period: CGFloat = 0
@@ -139,7 +142,18 @@ final class MarqueeScrollView: UIScrollView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    func configure(spacing: CGFloat, loops: Bool, make: @escaping (Int) -> AnyView) {
+    func configure(spacing: CGFloat, loops: Bool, glassDeferred: Bool = false, signature: AnyHashable? = nil, make: @escaping (Int) -> AnyView) {
+        let contentUnchanged = hasConfigured
+            && signature != nil
+            && signature == lastSignature
+            && loops == self.loops
+            && spacing == self.spacing
+            && glassDeferred == lastGlassDeferred
+        if contentUnchanged {
+            self.make = make
+            wake()
+            return
+        }
         if loops != self.loops {
             placed = false
             drift = 0
@@ -147,6 +161,9 @@ final class MarqueeScrollView: UIScrollView {
         }
         self.spacing = spacing
         self.loops = loops
+        self.lastGlassDeferred = glassDeferred
+        self.lastSignature = signature
+        self.hasConfigured = true
         self.make = make
         host.rootView = make(loops ? copies : 1)
         stale = true

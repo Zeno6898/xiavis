@@ -24,18 +24,20 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/xiavis.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
 src="$work/src"
 if [[ "$edition" == lab ]]; then
-  git clone -q --depth 1 --branch app-0.5.4-beta.1 https://github.com/JosssphZhou/poki.git "$work/src"
+  lab_tag="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["lab"]["tag"])' "$root/Poki.lock.json")"
+  git clone -q --depth 1 --branch "$lab_tag" https://github.com/JosssphZhou/poki.git "$work/src"
   python3 "$root/PokiHistoryPreview/prepare.py" "$work/src"
   suites='ForegroundHistoryTests|PerformanceContractTests|LookDoTests'
 else
   if [[ "$mode" == --check ]]; then
     # Include the edits under review, including newly added test sources.
+    python3 "$root/Scripts/poki_layers.py" --output "$work/UpstreamPoki"
     package="$root"
   else
     unpack_xiavis_full "$root" "$work" "$revision"
     package="$work"
   fi
-  src="$package/UpstreamPoki"
+  src="$work/UpstreamPoki"
   suites='MemoryPagesTests|XiaAccessTests'
   swift test --package-path "$package"
 fi

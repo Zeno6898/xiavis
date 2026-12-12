@@ -2,10 +2,13 @@
 # disposable checkout so XcodeGen and the asset scripts cannot edit the source.
 function unpack_xiavis_full() {
   local root="$1" work="$2" revision="$3"
-  if [[ -n "$(git -C "$root" status --porcelain -- UpstreamPoki Package.swift Sources Tests)" ]]; then
+  if [[ -n "$(git -C "$root" status --porcelain -- UpstreamPoki Integration Xiavis Poki.lock.json Scripts Package.swift Sources Tests)" ]]; then
     echo "Building committed source $revision. Local changes are only included in full --check." >&2
   fi
-  git -C "$root" archive "$revision" UpstreamPoki Package.swift Sources Tests | tar xf - -C "$work"
+  mkdir "$work/layers"
+  git -C "$root" archive "$revision" UpstreamPoki Integration Xiavis Poki.lock.json Scripts/poki_layers.py | tar xf - -C "$work/layers"
+  git -C "$root" archive "$revision" Package.swift Sources Tests | tar xf - -C "$work"
+  python3 "$work/layers/Scripts/poki_layers.py" --output "$work/UpstreamPoki"
 }
 
 function prepare_xiavis_device() {

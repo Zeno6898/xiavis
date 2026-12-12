@@ -1,10 +1,10 @@
 # Windows 安装与云端维护
 
-xiavis v0.3.1 在私有仓库使用 GitHub 的 `xcode-27` 构建设备版 IPA，装到 iPhone 后显示为「xiavis」。在 Windows 端完成独立签名和安装后，可以在 App 里完成配对和连接。Windows 关机时，Codex Cloud 仍可修改代码并提交构建。
+xiavis 0.3.1 使用 GitHub 公开仓库的标准 `xcode-27` 运行器。签名、配对和安装在本地完成，不把账号、配对文件或带签名的应用交给工作流。
 
 ## 下载设备构建
 
-在 GitHub 的 Actions 中选择 `Build xiavis preview`，对私有分支手动运行。成功后下载 `xiavis-unsigned-iOS` 并解压。产物保留三天，下载需要仓库读取权限。构建报告 `BUILD.txt` 记录提交、Xcode、iPhoneOS SDK 和版本。编译采用 iPhoneOS 27.1 或更新的 SDK，以支持 Duo 内外屏。未签名 IPA 不含 Apple 证书或描述文件。 [GitHub 私有运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-private-repositories) · [下载构建产物](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/download-workflow-artifacts)
+在 Actions 中选择 `Build xiavis`，在 `main` 手动选择 `full` 后才会构建设备包。`simulator` 仅验证模拟器。下载 `xiavis-unsigned-iOS` 并解压。未签名 IPA、校验值和 `BUILD.txt` 按公开资料处理，保留一天。报告包含提交、Xcode、iPhoneOS SDK、版本和可能的模拟器跳过原因。要求 iPhoneOS 27.1 或更新的 SDK。GitHub 的[标准运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories)在公开仓库享受[免费计算时间](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，存储和缓存另看用量。
 
 用 PowerShell 核对 IPA 哈希，输出应与随包的 `.sha256` 文件一致。
 

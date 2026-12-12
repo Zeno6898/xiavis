@@ -1,0 +1,1140 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>xiavis · 操作预览</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--bg:#f3f6f9;--paper:#fff;--ink:#182a40;--light:#586a7e;--line:#1a355518;--blue:#2d5a90;--cloud:#edf3f9;--navy:#162e4f;--green:#266d76;--tide:#e5f3f1;--amber:#925e23;--sand:#fbf1e2;--red:#af493d;--lift:0 4px 14px #253f630a,0 1px 2px #253f6305;--off:#d7dfe7;--stage:#f5f7f9;--sky:#dae7ef;--glow:#fefcf8;--calm:#ffffff86}
+:root.dark{color-scheme:dark;--bg:#0e1520;--paper:#192332;--ink:#eff4fb;--light:#afbed1;--line:#ffffff1e;--blue:#a2ccff;--cloud:#233249;--navy:#213f65;--green:#8ed9d5;--tide:#1d393f;--amber:#f2c085;--sand:#3c3026;--red:#ffaca5;--off:#465569;--lift:0 4px 10px #0001;--stage:#111d2b;--sky:#233d55;--glow:#192637;--calm:#2b405040}
+body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei UI","Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased;background:radial-gradient(ellipse at 78% 51%,var(--sky),transparent 50%),radial-gradient(ellipse at 10% 3%,var(--glow),transparent 52%),var(--stage)}
+button,input,select{font:inherit;color:inherit}
+button{border:0;background:none;cursor:pointer;text-align:inherit;min-height:44px;padding:4px;color:var(--blue);touch-action:manipulation;transition:background-color .18s,box-shadow .18s,opacity .15s,transform .15s}
+button:active:not(:disabled){transform:scale(.981);opacity:.78}
+button:disabled{opacity:.43;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #5799cc;outline-offset:-3px}
+small,.fine{font-size:13px;line-height:1.52;color:var(--light)}
+p{margin:8px 0 16px;color:var(--light)}
+h4,p,.row span,small,button{overflow-wrap:anywhere}
+.glyph{flex:none;vertical-align:middle;pointer-events:none;display:inline-block}
+.g-next{color:var(--light);opacity:.76}
+main{min-height:100svh;margin:auto;max-width:1120px;padding:28px;display:flex;align-items:center;justify-content:center;gap:clamp(36px,9vw,148px)}
+aside{max-width:366px;min-width:0;flex:1}
+.brand{display:flex;align-items:center;gap:10px;font:620 26px/1.1 system-ui;letter-spacing:-1.2px}
+.brand b{overflow:hidden;display:grid;place-items:center;width:38px;height:38px;background:linear-gradient(135deg,#152c4b,#436d89);color:white;border-radius:12px;box-shadow:0 4px 10px #1c345218}
+.tag{font-size:12px;line-height:20px;letter-spacing:1px;color:var(--light);font-weight:500;margin-left:auto}
+#appearance{width:40px;min-height:40px;display:grid;place-items:center;border-radius:50%;background:var(--calm);border:1px solid var(--line);color:var(--ink)}
+h1{font-size:34px;font-weight:620;letter-spacing:-.5px;margin:30px 0 7px;line-height:1.25}
+#intro{font-size:14px;line-height:1.7;margin:7px 0 20px}
+#guide:empty{display:none}
+.current-story{background:var(--paper);border:1px solid var(--line);border-radius:22px;padding:18px 19px 16px;box-shadow:0 8px 30px #1c355a0b}
+.story-title,.story-controls{display:flex;align-items:center;gap:11px}
+.story-title b{font:600 15px system-ui;color:var(--green);font-variant-numeric:tabular-nums}
+.story-title strong{font-size:16px;font-weight:600}
+.story-title small{margin-left:auto;font-size:12px;white-space:nowrap}
+.story-caption{color:var(--light);font-size:14px;line-height:1.7;margin:14px 0}
+.phases{display:flex;gap:4px;align-items:center;margin:12px 0}
+.phases i{flex:1;height:3px;border-radius:4px;background:var(--line)}
+.phases i.reached{background:var(--green)}
+.story-controls button{display:flex;align-items:center;justify-content:center;gap:7px;color:white;background:var(--navy);border:1px solid transparent;border-radius:14px;font-size:14px;font-weight:530;flex:1}
+.story-controls .advance{background:var(--cloud);color:var(--ink)}
+#cases{display:grid;gap:4px;margin:20px 0 14px}
+.case{display:flex;align-items:center;gap:14px;width:100%;border:1px solid transparent;min-height:61px;padding:9px 14px;color:var(--ink);border-radius:17px}
+.case i{display:grid;place-items:center;border-radius:12px;width:36px;height:36px;background:var(--cloud);color:var(--light);flex:none}
+.case.on{background:var(--paper);border-color:var(--line);box-shadow:var(--lift)}
+.case.on i{color:#fff;background:var(--navy)}
+.case b{font-size:15px;font-weight:600}.case span{flex:1}.case small{display:block;font-size:12px;margin-top:2px}
+.case:not(.on)>.g-next{opacity:0}
+aside footer{display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:6px 2px 0}
+aside footer button{font-size:13px}aside footer small{font-size:12px}
+#device{isolation:isolate;position:relative;flex:none;width:396px;height:clamp(625px,90svh,826px);border:6px solid #1b293b;border-radius:49px;outline:1px solid #a3b0be;box-shadow:0 40px 85px -28px #13294557,0 7px 12px -3px #2037501a,inset 0 0 0 1px var(--line);background:var(--bg);overflow:hidden;display:flex;flex-direction:column}
+#device:after{content:"";height:5px;position:absolute;width:108px;border-radius:9px;left:calc(50% - 54px);bottom:8px;background:var(--ink);opacity:.93;pointer-events:none}
+.status{display:flex;justify-content:space-between;align-items:center;padding:13px 27px 6px;font:650 14px system-ui;font-variant-numeric:tabular-nums}
+#nav{display:flex;align-items:center;padding:9px 18px 14px;gap:8px}
+#nav h2{margin:0;text-align:center;flex:1;font-size:17px;font-weight:610;line-height:1.32}
+#nav h2.today{text-align:left;font-size:31px;font-weight:620;letter-spacing:-.7px;min-width:0}
+#nav small{display:block;font-size:13px;font-weight:450;margin-top:4px;letter-spacing:0;white-space:nowrap}
+#nav button,#bottom button,.disclose,.hint,.day-item .meta{display:flex;align-items:center;gap:6px}
+#nav .side{width:57px;gap:1px;font-size:14px}
+#nav .side>button{margin-left:auto}
+#nav .digest,#nav .more{background:var(--paper);border:1px solid var(--line);color:var(--ink);justify-content:center;min-height:39px;font-size:13px;font-weight:550;border-radius:22px;box-shadow:var(--lift)}
+#nav .more{width:39px}#nav .digest{padding-inline:13px}
+#screen{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 18px 22px;scrollbar-width:thin;scrollbar-color:var(--off) transparent}
+#screen input,#screen select{font-size:16px}
+h3{font-weight:600;font-size:14px;letter-spacing:.25px;line-height:1.45;margin:19px 4px 8px}
+#screen>h3:first-child{margin-top:5px}
+h4{font-size:18px;font-weight:610;margin:0 0 7px}
+.box,.pass,.message{border-radius:20px;background:var(--paper);border:1px solid var(--line);box-shadow:var(--lift);margin:6px 0 11px;overflow:hidden}
+.pad{padding:17px}.box p{font-size:14px}.tint{background:var(--cloud)}
+.primary,.soft,.wide{padding:10px 14px;font-weight:550;text-align:center;border-radius:15px}
+.primary{background:var(--navy);color:#fff}
+.soft{color:var(--blue);background:var(--cloud)}.wide{width:100%}
+.row{display:flex;align-items:center;gap:9px;width:100%;min-height:56px;padding:7px 14px;color:var(--ink);text-align:left}
+.box>.row+.row,.box>.boxline,.automatic+.automatic,.task+.automatic,.automatic+.task{border-top:1px solid var(--line)}
+.grow,.row>span:first-of-type{flex:1;min-width:0}.row strong{font-weight:540}.row small{display:block}.sub{color:var(--light);font-size:13px}
+.blue{color:var(--blue)}.green{color:var(--green)}.danger{color:var(--red)}.center{text-align:center}
+.glance{font-size:13px;color:var(--light);display:flex;align-items:center;gap:10px;padding:0 3px 6px;font-variant-numeric:tabular-nums}
+.glance b{color:var(--ink);font-weight:540}
+.glance i{width:3px;height:3px;border-radius:50%;background:var(--light);opacity:.7}
+.picked{display:flex;align-items:center;position:relative;isolation:isolate;overflow:hidden;margin:5px 0 12px;min-height:114px;border-radius:23px;color:white;background:linear-gradient(117deg,#142c4b 8%,#254e76 70%,#477891);box-shadow:inset 0 1px 0 #ffffff2b,0 10px 18px -9px #173e6752}
+:root.dark .picked{background:linear-gradient(117deg,#1b3657 8%,#264c72 70%,#356076);box-shadow:inset 0 1px 0 #ffffff1c}
+.contours{position:absolute;width:100%;height:100%;inset:0;pointer-events:none;z-index:-1;mask-image:linear-gradient(90deg,transparent 34%,#000)}
+.focus-copy{color:white;align-self:stretch;font-size:19px;flex:1;text-align:left;padding:17px 5px 17px 19px}
+.focus-copy small{display:flex;align-items:center;gap:6px;color:#e0ecf7;font-size:13px}
+.focus-copy strong{display:block;font-size:20px;line-height:1.45;margin:5px 0;font-weight:600}
+.finish,.check{flex:none;display:grid;place-items:center;width:44px;min-height:44px;padding:0}
+.finish{color:var(--green);margin-inline-end:6px}
+.finish .glyph{border:1px solid #3d898a5e;box-sizing:content-box;border-radius:50%;padding:5px}
+.picked .finish{color:#fff;width:48px;margin-right:10px}
+.picked .finish .glyph{background:#ffffff15;border-color:#ffffff87;padding:7px}
+.clash{display:flex;align-items:center;gap:10px;border-radius:18px;text-align:left;padding:14px;font-size:14px;background:var(--sand);color:var(--amber);width:100%;margin:7px 0 10px}
+.clash strong{display:block;font-weight:600}.clash small,.clash .g-next{color:inherit}.clash .g-next{margin-left:auto}
+.clash[data-do^="follow"]{background:var(--tide);color:var(--green)}
+.agenda-row{display:flex;align-items:center;min-height:72px;gap:1px}
+.agenda-row .grow{color:var(--ink);display:flex;align-items:center;text-align:left;gap:12px;align-self:stretch;padding:12px 15px}
+.agenda-row:has(.finish) .grow{padding-right:3px}
+.agenda-row .check{margin-left:4px}.agenda-row .check+.grow{padding-left:0}
+.row-copy{flex:1;min-width:0;overflow-wrap:anywhere}.row-copy strong{display:block;font-size:15.5px;font-weight:550;line-height:1.44}
+.row-copy small{display:block;line-height:1.45;margin-top:4px;font-variant-numeric:tabular-nums}
+.status-mark,.icon{width:36px;height:36px;display:inline-grid;place-items:center;border-radius:12px;flex:0 0 36px;background:var(--cloud);color:var(--blue)}
+.status-mark{box-shadow:inset 0 0 0 1px color-mix(in srgb,currentColor 10%,transparent)}
+.waiting,.app0,.app8{background:var(--tide);color:var(--green)}
+.review,.app2,.app9{background:var(--sand);color:var(--amber)}
+.review-actions{display:flex;gap:17px;margin-inline:15px;border-top:1px solid var(--line);align-items:center;flex-wrap:wrap}
+.review-actions button{font-size:14px;min-width:44px;padding:3px 1px;font-weight:540}
+.review-actions .sub{margin-left:auto;text-align:right;font-weight:450}
+.task{padding:7px 10px 7px 4px;gap:3px}.task>button+button{color:inherit;text-align:left}
+.task .checked,.is-closed strong{text-decoration:line-through;color:var(--light)}
+.hint{color:var(--light);font-size:13px;padding:0 4px;margin:8px 0 15px}
+.empty{padding:38px 8px;text-align:center;color:var(--light)}
+.closed-note{color:var(--green);background:var(--tide);border-radius:18px;padding:14px 16px;margin:8px 0}
+.closed-note small{display:block;color:inherit;margin-top:3px}
+#bottom{display:flex;align-items:center;gap:10px;background:var(--bg);padding:11px 18px 23px;border-top:1px solid var(--line)}
+#bottom:empty{display:none}
+#bottom button{justify-content:center;padding:9px 12px;min-height:48px;border-radius:28px}
+#bottom .primary,#bottom .secondary-action,#bottom input{flex:1;min-width:0}
+#device:has(#bottom:empty){padding-bottom:22px}
+input::placeholder{color:var(--light);opacity:1}
+#bottom .chat,#bottom .plus{background:var(--paper);color:var(--ink);border:1px solid var(--line);box-shadow:var(--lift)}
+#bottom .chat{flex:1}#bottom .plus{width:48px;height:48px;padding:0}
+#bottom:has(.voice) button{gap:8px}
+#toast{position:absolute;bottom:88px;left:16px;right:16px;padding:6px 14px;background:#23364e;color:white;border-radius:16px;display:flex;align-items:center;gap:8px;box-shadow:0 6px 14px #1127371f;min-height:50px;z-index:1}
+#toast:empty{display:none}#toast button{margin-left:auto;color:#b3ddff;white-space:nowrap}
+
+.sw{display:inline-flex;flex:none;width:45px;min-height:27px;height:27px;border-radius:28px;background:var(--off);padding:3px;align-items:center}
+.sw:before{content:"";background:white;height:21px;width:21px;border-radius:50%;box-shadow:0 1px 3px #14284025}
+.sw.on{background:#2b857b;justify-content:flex-end}
+.info{min-width:36px;text-align:center}
+.seg{display:flex;gap:1px;padding:3px;background:var(--line);border-radius:13px;margin:12px 0}
+.seg button{flex:1;color:var(--light);text-align:center;min-height:35px;border-radius:11px;font-size:14px}
+.seg .on{background:var(--paper);color:var(--ink);box-shadow:0 1px 3px #12223816}
+input,select{min-width:0;max-width:100%;padding:13px;border:1px solid var(--line);background:var(--paper);border-radius:15px}
+input[type=search]{width:100%;margin:4px 0 9px}
+.btnrow,.pair{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.btnrow h3{margin-right:auto}.btnrow button{font-size:14px}.pair button{flex:1;font-size:14px}
+.pulse{display:grid;place-items:center;width:76px;height:76px;border-radius:50%;margin:29px auto 25px;background:var(--cloud);color:var(--blue);box-shadow:0 0 0 7px color-mix(in srgb,var(--blue) 6%,transparent),0 0 0 15px color-mix(in srgb,var(--blue) 3%,transparent)}
+.pulse svg{width:36px;height:36px}
+.sources{display:flex;justify-content:space-between;margin:18px -4px 15px}
+.sources span{display:grid;place-items:center;gap:7px;flex:1;font-size:12px;white-space:nowrap}
+.sources .icon{width:40px;height:40px;border-radius:13px}
+.sim{margin:16px 0 12px;border:1px dashed var(--off);border-radius:17px;padding:14px;background:var(--calm)}
+.sim p{margin:4px 0 9px;font-size:13px}.sim small{font-weight:600}
+.pass{display:block;text-align:left;padding:16px;color:inherit;margin:8px 0 13px;width:100%}
+.pass .line,.pass .route{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.pass .line strong{font-size:16px}.pass .line+div{margin-top:14px}
+.pass .route{font-size:14px}.pass .route b{font-size:25px;font-weight:590;letter-spacing:-.6px;display:block;font-variant-numeric:tabular-nums}
+.pass .route>span:last-child{text-align:right}.pass .route small{display:block}
+.pass .route .track{height:1px;min-width:28px;background:var(--off);color:var(--blue);flex:1;display:grid;place-items:center}
+.track i{background:var(--paper);padding-inline:6px;transform:translateY(-50%)}
+.pass footer{border-top:1px dashed var(--off);padding-top:11px;margin-top:14px;font-size:14px;color:var(--light)}
+.stamp{font-size:13px;font-weight:550;color:var(--green);background:transparent}
+.stamp.review{color:var(--amber)}
+.receipt{white-space:pre-line;line-height:1.82;overflow-wrap:anywhere}
+.message{max-width:92%;margin:12px auto 12px 0;padding:12px 15px;border-radius:18px;width:fit-content;overflow-wrap:anywhere}
+.voice-stage{text-align:center;padding:3px 0}
+.voice-stage .pulse{width:136px;height:136px;color:var(--blue);margin:26px auto 24px;background:radial-gradient(circle,var(--paper) 50%,var(--line) 51%,color-mix(in srgb,var(--blue) 11%,transparent) 52%,transparent 82%);box-shadow:none;border:1px solid color-mix(in srgb,var(--blue) 10%,transparent)}
+.voice-stage .pulse svg{width:43px;height:43px}
+.voice-stage .primary{display:flex;align-items:center;justify-content:center;gap:8px}
+.voice-stage .primary.stop:before{content:"";width:12px;height:12px;background:currentColor;border-radius:3px}
+.voice-stage .demo-switch{display:none}
+:root.phone .voice-stage .demo-switch{display:block;margin:10px auto;color:var(--light);font-size:13px}
+:root.phone #device .voice-stage .sim.reveal{display:block}
+@media (max-height:680px){.voice-stage .pulse{width:90px;height:90px;margin:13px auto}.voice-stage .pulse svg{width:29px;height:29px}}
+.voice-stage h4{font-size:22px;letter-spacing:.2px}
+.voice-stage p{font-size:14px;color:var(--light);margin:7px 0 15px}
+.voice-stage .primary{border-radius:28px;min-height:50px;width:min(228px,100%);margin:10px auto 3px}
+.voice-stage input.wide{text-align:left;font-weight:400;padding:13px 15px}
+.voice-stage .sim{text-align:left}
+.voice-stage .sim .row,.local-menu .row{min-height:45px;font-size:14px}
+.local-start{display:flex;flex-direction:column;justify-content:flex-end;min-height:100%}
+.local-start .intro{margin:auto;text-align:center;padding:30px 0}
+.local-start .intro h4{font-weight:650;letter-spacing:-.3px;font-size:clamp(22px,6.6vw,28px);line-height:1.34}
+.local-start .intro h4 span{display:block;color:var(--light)}
+.local-start .intro svg{display:block;background:var(--cloud);border-radius:50%;margin:0 auto 16px;box-shadow:0 6px 14px rgba(53,107,166,.12)}
+.local-menu button span{text-align:left}
+.local-start .intro small{font-size:14px}
+.local-queries{display:flex;gap:7px;justify-content:center;flex-wrap:wrap;margin:12px 0}
+.local-queries button{display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 11px;min-width:44px;font-size:14px;background:var(--paper);border:1px solid var(--line);border-radius:22px;box-shadow:var(--lift);color:var(--ink)}
+.local-queries .glyph,.local-menu .glyph{color:var(--blue)}
+.local-card{text-align:left;padding:7px 12px}
+.local-head{display:flex;gap:6px;align-items:center;font-size:14px}
+.local-head b{flex:1;line-height:1.45;font-weight:580}
+.local-head button{min-width:44px;white-space:nowrap;font-size:14px}
+.local-head .badge{display:grid;place-items:center;width:36px;height:36px;background:var(--cloud);color:var(--blue);border-radius:12px}
+.local-card .row{padding:10px 4px;font-size:15px;min-height:48px;border-top:1px solid var(--line)}
+.local-card .row small{margin-top:3px}
+.local-card>small{display:block;margin:0 4px 7px}
+.message.me{margin-left:auto;margin-right:0;background:var(--navy);color:white;border-bottom-right-radius:4px}
+.message button{display:block;padding:6px 0 0}.replylink{display:block;margin:10px auto}
+#screen .actions button{padding:10px 12px;width:100%;font-size:15px}
+.day-item .signal{font-size:14px;margin:7px 0 0;line-height:1.65}
+.day-item .receipt{line-height:1.6;margin:8px 0 12px}
+.details-footer{margin:7px 0}
+.change-list{margin:0;padding:0;list-style:none}
+.change-list>li+li{border-top:1px solid var(--line)}
+.change-list>li{padding:12px 15px;line-height:1.4}
+.change-list small{display:block}.change-list .receipt{margin:0;font-size:15px}
+.agenda-action{display:block;width:100%;border-top:1px solid var(--line);padding:11px 4px;text-align:left;overflow-wrap:anywhere}
+.agenda-action small{display:block}.agenda-action:first-of-type{margin-top:7px}
+.map{background:linear-gradient(126deg,transparent 46%,var(--paper) 46% 50%,transparent 50%),linear-gradient(23deg,transparent 42%,var(--paper) 42% 47%,transparent 47%),linear-gradient(80deg,var(--tide),var(--sky));height:108px;border-radius:14px;display:grid;place-items:center;margin-bottom:10px}
+.map span{display:flex;gap:4px;align-items:center;color:#fff;background:var(--navy);border-radius:13px;padding:7px 12px;box-shadow:var(--lift);font-size:13px}
+@media (hover:hover){
+ .case:not(.on):hover,.row:not(div):hover,.agenda-row button:hover,.review-actions button:hover{background:var(--calm)}
+ .case:hover>.g-next{opacity:1}
+ .primary:hover,.picked button:hover,.story-controls button:hover,#appearance:hover{filter:brightness(1.13)}
+ .agenda-row .finish:hover .glyph,.picked .finish:hover .glyph{background:var(--tide);color:var(--green);border-color:var(--green)}
+}
+@media(min-width:776px) and (max-height:814px){
+ main{padding-block:14px;gap:clamp(26px,6vw,92px)}
+ h1{margin:15px 0 6px;font-size:26px}
+ #intro{margin:4px 0 12px;font-size:14px}
+ .case{min-height:50px;padding:5px 12px}.case small{margin-top:0}
+ #cases{margin:12px 0;gap:2px}.brand{font-size:24px}
+ .current-story{padding:12px 16px}.story-caption{margin:7px 0 9px}.phases{margin:8px 0}
+ aside footer{padding-top:2px}
+ #device{height:clamp(612px,94svh,756px)}
+ #nav{padding:4px 17px 10px}.picked{min-height:102px}.focus-copy{padding-block:14px}
+ h3{margin-top:14px}.agenda-row{min-height:65px}
+}
+@media(max-width:775px){
+ main{flex-direction:column;gap:10px;padding:12px 7px 9px;justify-content:flex-start}
+ aside,#device{width:min(100%,400px);max-width:100%}
+ aside{flex:none;display:flex;flex-direction:column;padding:0 6px}
+ h1,.case small,.case i,.case>.glyph,#intro{display:none}
+ .brand{font-size:21px;min-height:36px;gap:7px}
+ .brand b{width:32px;height:32px;border-radius:10px}.brand b img{width:32px;height:32px}
+ .tag{font-size:11px;letter-spacing:.5px}
+ #appearance{min-height:34px;width:34px}
+ #cases{display:grid;order:1;grid-template-columns:repeat(5,minmax(0,1fr));margin:8px 0 0;gap:2px}
+ .case{min-height:38px;padding:4px 0;text-align:center;gap:0;justify-content:center;border-radius:12px;line-height:1.18}
+ .case b{font-size:clamp(11px,3.15vw,13px);white-space:nowrap}
+ #guide{order:2}#guide:not(:empty){margin-top:7px}
+ .current-story{padding:9px 11px;display:grid;grid-template-columns:1fr 127px;gap:5px 8px;align-items:center;border-radius:15px}
+ .story-title{align-items:center;gap:7px;grid-row:1;grid-column:1}
+ .story-title b,.story-title strong{font-size:13px}.story-title small,.story-caption{display:none}
+ .story-controls{grid-row:1/3;grid-column:2;gap:5px}
+ .story-controls button{font-size:12px;min-height:38px;padding:3px;border-radius:11px;gap:2px;line-height:1.25}
+ .story-controls svg{width:13px}.phases{margin:0;grid-column:1;grid-row:2}
+ aside footer{order:3;padding:0;border:0}aside footer small{font-size:11px}
+ aside footer button{min-height:31px;font-size:12px}
+ #device{border-width:4px;height:clamp(490px,calc(100svh - 147px),810px);border-radius:36px}
+ main:has(#guide:not(:empty)) #device{height:clamp(490px,calc(100svh - 212px),810px)}
+ #nav{padding:6px 14px 11px}#nav h2.today{font-size:27px}#nav small{font-size:12px}
+ #screen{padding-inline:14px}.status{padding:10px 23px 4px}
+ #bottom{padding:9px 14px 21px}#bottom button{padding:8px}
+ .picked{min-height:100px}.focus-copy{padding-block:13px}.focus-copy strong{font-size:18px}
+ .agenda-row{min-height:63px}.agenda-row .grow{padding-block:10px}
+ h3{margin:13px 3px 6px}.sources span{font-size:11px}.pair button{padding-inline:6px}
+}
+@media(max-width:359px){
+ .story-title{gap:4px}.story-title b,.story-title strong{font-size:12px}
+ .current-story{grid-template-columns:1fr 104px;padding-inline:9px}.story-controls svg{display:none}
+ #nav{padding-inline:11px;gap:5px}#nav .digest{padding-inline:9px;font-size:12px}
+ #nav small{font-size:11px}#screen{padding-inline:11px}
+ .review-actions{gap:10px;margin-inline:12px}.row-copy strong{font-size:15px}
+ .agenda-row .grow{gap:9px;padding-left:12px}
+ .pass{padding:12px}.pass .route{font-size:13px}.row{padding-inline:11px;gap:6px}
+}
+@media(prefers-reduced-motion:reduce){button{transition:none}button:active:not(:disabled){transform:none}}
+@media(max-width:359px) and (max-height:785px){
+ #nav small{display:none}
+ #nav{padding-block:2px 6px}
+ #screen{padding-bottom:10px}
+ .picked{min-height:85px}.focus-copy{padding-block:9px}
+ .agenda-row{min-height:59px}.agenda-row .grow{padding-block:7px}
+ h3{margin:9px 3px 4px}.glance{padding-bottom:4px}
+ .box{margin:4px 0 6px}
+}
+#phoneMode{color:var(--ink);font-size:13px;min-height:36px;font-weight:550;padding:5px 11px;background:var(--calm);border:1px solid var(--line);border-radius:22px}
+:root.phone main{flex-direction:column;align-items:center;gap:10px;padding:10px 6px;justify-content:flex-start}
+:root.phone aside{display:block;flex:none;width:min(396px,100%);max-width:none;padding:0 8px}
+:root.phone aside>:not(.brand),:root.phone #cases,:root.phone #guide{display:none}
+:root.phone .brand{font-size:21px}
+:root.phone .brand b,:root.phone .brand b img{width:32px;height:32px}
+:root.phone main:has(#guide) #device{width:min(396px,100%);height:clamp(470px,calc(100dvh - 70px),865px)}
+:root.phone #device .sim,:root.phone #device .sim-note{display:none}
+@media(max-width:480px){
+ :root.phone main{padding:0;gap:0}
+ :root.phone aside{width:100%;padding:4px 12px}
+ :root.phone main:has(#guide) #device{width:100%;max-width:none;height:calc(100dvh - 45px);border:0;outline:0;border-radius:0;box-shadow:none}
+ :root.phone #device .status,:root.phone #device:after{display:none}
+ :root.phone #device{padding-top:8px}
+ :root.phone #bottom{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+ :root.phone #nav small{display:block}
+}
+#nav:has(.commit) .side{width:72px}
+#nav .commit{font-weight:600;white-space:nowrap}
+#nav:has(.commit) h2{font-size:16px}
+#screen input.wide,#screen select.wide{text-align:left;font-weight:450}
+.inline-input{display:flex;align-items:center;gap:9px}
+.inline-input input{flex:1;min-width:0}
+.inline-input button{width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--cloud)}
+#screen .line .dismiss{min-width:44px;justify-content:center;color:var(--light);font-size:20px}
+#screen .setup .line{display:flex;justify-content:space-between;align-items:center}
+#screen .setup .line h4{margin:0}
+#screen .setup .line .dismiss{margin-right:-11px;text-align:center}
+#screen .setup{padding-top:7px}
+#screen .empty-state{display:flex;flex-direction:column;align-items:center;text-align:center;color:var(--light);gap:11px;padding:23px 0;font-size:16px}
+.empty-state i{display:grid;place-items:center;background:var(--tide);color:var(--green);border-radius:50%;width:50px;height:50px}
+#device .agenda-row .row-copy{overflow-wrap:anywhere}
+@media(prefers-contrast:more){:root{--line:#657a93;--light:#34465d}:root.dark{--light:#cddcf0}.contours{display:none}}
+</style></head>
+<body><main>
+<aside>
+<div class="brand"><b><img width="38" height="38" alt="" src="data:image/png;base64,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"></b>xiavis <span class="tag">离线预览</span><button id="phoneMode" data-do="phoneMode" title="切换手机视图">只看手机</button><button id="appearance" data-do="appearance" aria-label="切换深浅外观" title="切换深浅外观"></button></div>
+<h1 id="caseTitle">我的一天</h1>
+<p id="intro"></p>
+<div id="guide"></div>
+<div id="cases"></div><footer><small>离线演示 · 不读屏、不录音、不定位</small><button data-do="reset">重置场景</button></footer>
+</aside>
+<section id="device" aria-label="手机操作预览">
+<div class="status"><span id="clockTime">10:08</span><svg width="57" height="13" viewBox="0 0 57 13" fill="none" aria-hidden="true"><path d="M2 11V9m4 2V7m4 4V5m4 6V3" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/><path d="M20 4q6-5 12 0m-10 2.6q4-3.5 8 0m-6 2.5q2-1.6 4 0" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><rect x="36" y="2" width="18" height="9.5" rx="2.6" stroke="currentColor" opacity=".6"/><rect x="37.5" y="3.5" width="15" height="6.5" rx="1.5" fill="currentColor"/><path d="M56 5v3" stroke="currentColor" stroke-width="1.5"/></svg></div>
+<div id="nav"></div><div id="screen"></div><div id="bottom"></div><div id="toast" role="status"></div>
+</section>
+</main>
+<script>
+'use strict';
+const $ = s => document.getElementById(s), esc = s=>String(s).replace(/[&<>"']/g,k=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[k]));
+// Local vector marks share a 24-point grid and never depend on a font.
+const paths={
+ waiting:'M4.1 8.6A8.65 8.65 0 1 1 3.5 14M3.5 4.35v4.8h4.8M12 7.2V12l3.45 2.1',
+ review:'M10.6 21H6.2A2.2 2.2 0 0 1 4 18.8V5.2A2.2 2.2 0 0 1 6.2 3h7.2L18 7.6v2.1M13 3v4.2q0 .8.8.8H18M7.6 10.75H12M7.6 14.35h1.9M19.8 16.4a3.9 3.9 0 1 1-7.8 0 3.9 3.9 0 0 1 7.8 0Zm-1.1 2.8 2.7 2.6',
+ summary:'M5 5h15M5 10h11M5 15h15M5 20h8',menu:'M5 12h.1M12 12h.1M19 12h.1',
+ next:'m9 5 7 7-7 7',back:'m15 5-7 7 7 7',down:'m5 9 7 7 7-7',plus:'M5 12h14M12 5v14',
+ check:'m5 12 4.4 4.4L19 6.9',circle:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Z',
+ complete:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0Zm-13 0 2.8 2.8 5.5-5.6',
+ chat:'M20.8 11.5c0 4.6-3.9 8.1-8.8 8.1-1.4 0-2.8-.3-4-.8L3 20.4l1.6-4.5a7.5 7.5 0 0 1-1.4-4.4c0-4.5 3.9-8.1 8.8-8.1s8.8 3.6 8.8 8.1Z',
+ comments:'M12.5 15a8 8 0 0 1-3 .5l-3-.6L3 16l1.1-3.1A5.4 5.4 0 0 1 3 9.5c0-3.5 3.1-6 7.1-6 3.4 0 6 1.8 6.8 4.1M10 14a5.6 5.1 0 1 1 10 3.1l.8 3-3-1.1a6.8 6.8 0 0 1-2.4.45A5.6 5.1 0 0 1 10 14Z',
+ voice:'M3.5 10v4m4.25-7v10M12 3v18m4.25-14v10m4.25-7v4',
+ focus:'M20 12a8 8 0 1 1-16 0 8 8 0 1 1 16 0ZM12 2v4m0 12v4M2 12h4m12 0h4M14.3 12a2.3 2.3 0 1 1-4.6 0 2.3 2.3 0 1 1 4.6 0Z',
+ play:'M6.5 4.9a1 1 0 0 1 1.53-.85l11 7.1a1 1 0 0 1 0 1.7l-11 7.1a1 1 0 0 1-1.53-.85Z',pause:'M8 5v14m8-14v14',
+ reset:'M4 4v5h5m-5 0A8.5 8.5 0 1 1 4 16',info:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 11v5M12 7.9v.2',
+ train:'M5 15V6q0-3 3-3h8q3 0 3 3v9q0 3-3 3H8q-3 0-3-3ZM5 11h14M12 3v8M8 18l-2.5 3m10.5-3 2.5 3M8.5 14.5h.3m6.4 0h.3',
+ plane:'m3.5 13.3 16-9c1-.6 2.1.3 1.5 1.4l-8.85 15-1.6-6.25-7.05-1.15Zm7.05 1.15L17 8',
+ bank:'M2.75 9 12 3l9.25 6H2.75ZM5 12v6m4.7-6v6m4.6-6v6m4.7-6v6M3 21h18',
+ calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM8 3v4m8-4v4M3 10h18M7.5 14h.1m4.4 0h.1m4.4 0h.1m-9.1 3.5h.1m4.4 0h.1',
+ parcel:'m3.5 7 8.5-4.7L20.5 7v10l-8.5 4.7L3.5 17ZM3.5 7l8.5 4.7L20.5 7M12 12v9.6M8 4.6l8.5 4.7',
+ coffee:'M4 8h13v5q0 5-5 5H9q-5 0-5-5ZM17 9h1.5a2.7 2.7 0 1 1 0 5H17M3 21h16M8 3v2m5-2v2',
+ alert:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0ZM12 7.5v5M12 16v.2',
+ moon:'M20.6 14.1A8.9 8.9 0 0 1 10 3.4a8.9 8.9 0 1 0 10.6 10.7Z',
+ sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5',
+ pin:'M19 10c0 5-7 11-7 11S5 15 5 10a7 7 0 1 1 14 0Zm-4.5 0a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z'
+};
+const glyph=(name,size=20)=>'<svg class="glyph g-'+name+'" aria-hidden="true" focusable="false" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="'+(name==='menu'?3.3:1.75)+'" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[name]+'"/></svg>';
+const statusGlyph=k=>'<span aria-hidden="true" class="status-mark '+k+'">'+glyph(k,21)+'</span>';
+const arrow=glyph('next',15);
+const contours='<svg class="contours" aria-hidden="true" viewBox="0 0 350 120" preserveAspectRatio="none" fill="none">'+
+ Array.from({length:25},(_,n)=>{const t=n/24;return '<path d="M84 '+(137+t*20)+' C280 '+(138-t*37)+' 252 '+(5+t*162)+' 382 '+(23+t*70)+'" stroke="white" stroke-opacity="'+(0.08+n*.007)+'" stroke-width=".7"/>'}).join('')+'</svg>';
+const btn=(a,t,c='',attr='')=>'<button type="button" data-do="'+a+'" class="'+c+'" '+attr+'>'+t+'</button>';
+const box=(s,cls='')=>'<div class="box '+cls+'">'+s+'</div>',note=t=>'<div class="hint">'+t+'</div>',head=t=>'<h3>'+t+'</h3>';
+const row=(a,t,x='')=>btn(a,'<span>'+t+'</span><span class="sub">'+x+'</span>'+arrow,'row');
+const sw=(a,on,name)=>btn(a,'','sw '+(on?'on':''),'role="switch" aria-checked="'+!!on+'" aria-label="'+name+'"');
+const seg=(list,v,id)=>'<div class="seg">'+list.map((n,i)=>btn(id+':'+i,n,i===v?'on':'')).join('')+'</div>';
+const options=[
+ ['首次打开','一次开启聊天和购票 App，或只开启聊天'],
+ ['选择 App','批量选择、暂停读屏和单独授权'],
+ ['晚饭邀约','看原文、加入今晚待办、撤销完成'],
+ ['自动出行','切换高铁和航班，试试重复查看与退票'],
+ ['我的一天','回办公室发报价、等回复、取件和改约']
+];
+const apps=['微信','Zalo','铁路12306','携程旅行','钉钉','示例银行','备忘录','日历'];
+const dayApps=['快递服务','瑞幸咖啡','预约服务'];
+const downloads=()=>apps.map((_,i)=>i).filter(i=>i>=2&&i!==6&&i!==7);
+const appIcon=i=>'<b class="icon app'+i+'" aria-hidden="true">'+glyph(['comments','chat','train','plane','plane','bank','summary','calendar','parcel','coffee','calendar'][i]||'summary',20)+'</b>';
+const wave=glyph('voice',23);
+const example={title:'和小禾吃饭',when:'今晚',place:'青屿酒家',source:true};
+const tickets=[
+ {app:2,id:'G1234',type:'高铁',day:'12月13日',from:'广州南站',to:'深圳北站',depart:'18:25',arrive:'19:05',
+  zone:'北京时间',endZone:'北京时间',fields:'检票口 8B · 06 车 · 座位 12A',
+  body:'铁路12306 已出票\n车次 G1234\n广州南站 → 深圳北站\n出发 2026年12月13日 18:25\n到达 19:05\n06车12A号 检票口 8B',
+  cancel:'铁路12306 退票成功\n车次 G1234\n出发 2026年12月13日 18:25'},
+ {app:3,id:'VN123',type:'航班',day:'12月14日',from:'广州白云机场',to:'河内内排机场',depart:'15:30',arrive:'16:50',
+  zone:'北京时间',endZone:'越南当地时间',fields:'航站楼 T2 · 登机口 B12 · 座位 22A',
+  body:'机票已确认 航班 VN123\n出发地 广州白云国际机场\n目的地 河内内排国际机场\n起飞 2026-12-14 15:30 北京时间\n抵达 16:50 越南当地时间\n航站楼 T2 登机口 B12 座位 22A',
+  cancel:'携程旅行 航班 VN123 已取消\n起飞 2026-12-14 15:30 北京时间'}
+];
+const samples=['提醒我明天上午九点交报价','今天有哪些待办？','下一趟行程','跟小禾确认餐厅','今晚和小禾吃饭','我在等谁回复？','今天先做什么？','还有什么没取？','我答应过什么？','有什么要跟进？','时间有冲突吗？'];
+let which,state,path,timeout,sel,mode,query,expanded,filter,pick,form,focusID,detailID;
+let current,reader,voice,chat,trip;
+const page=()=>path[path.length-1];
+const allowed=i=>state.enabled&&sel.has(i);
+const demoDay='2026-12-12';
+const isLater=t=>(!!t.date&&t.date>demoDay)||/^(明天|明晚|明早|后天)/.test(t.when);
+const dayLabel=date=>date===demoDay?'今天':date==='2026-12-13'?'明天':date==='2026-12-14'?'后天':date;
+const clockMinutes=value=>{const [hour,minute]=value.split(':').map(Number);return hour*60+minute};
+const paddedTime=mins=>[Math.floor(mins/60),mins%60].map(x=>String(x).padStart(2,'0')).join(':');
+const dayMinute=()=>{const [h,m]=(which===4?dayStory[scene].clock:'10:08').split(':').map(Number);return h*60+m};
+const visibleTrips=()=>tickets.map((_,i)=>i).filter(i=>state.plans[i]&&allowed(tickets[i].app));
+const visibleTask=t=>!t.source||allowed(1);
+
+// These are hand-authored examples of the native parser's structured outputs.
+// The offline page only plays the sequence. No inbox, language model or device is connected.
+const dayStory=[
+ {clock:'09:05',heading:'早上的两条约定',caption:'你答应回办公室发报价，An 也答应给你发一份。看看谁该先动手。',events:[
+  {key:'quote',app:1,from:'小禾',at:'08:58',screen:true,text:'我：回办公室把星澜项目报价发给你',
+   kind:'work',status:'action',title:'给小禾发星澜项目报价',when:'到达办公室时',place:'办公室',reason:'已匹配保存的办公室。示例中已开启到达检测。'},
+  {key:'minh',app:1,from:'An',at:'09:01',text:'Hôm nay 12:00 tôi sẽ gửi báo giá cho bạn',
+   kind:'reply',status:'waiting',title:'等 An 发报价',when:'今天 12:00',expected:720,reason:'对方说好今天中午发报价，先放在等进展。'},
+  {key:'review',app:0,from:'小林',at:'09:05',screen:true,text:'明天下午我发报价给你',
+   kind:'work',status:'review',title:'与小林核对报价发送安排',when:'明天下午（待核对）',reason:'页面没有标明是谁说的，暂不设提醒。'}
+ ]},
+ {clock:'10:08',heading:'咖啡和快递到了',caption:'手机收到两条取件通知。试试问「还有什么没取」，取餐码只在原文里展示。',events:[
+  {key:'parcel',app:8,at:'10:02',text:'您的快递已到站，请及时取件\n运单号 SF123456789\n取件地点：海景花园驿站',
+   kind:'parcel',status:'action',title:'取快递 · 海景花园驿站',place:'海景花园驿站',when:'已到站',reason:'通知明确写了取件地点，暂未提供取件期限。'},
+  {key:'coffee',app:9,at:'10:08',text:'瑞幸咖啡已制作完成，请取餐\n取餐码 A18\n订单号 LK20261212001\n门店：中心广场店',
+   kind:'pickup',status:'action',title:'取餐 · 中心广场店',place:'中心广场店',when:'可取餐',reason:'饮品已做好。需要取餐码时再查看来源。'}
+ ]},
+ {clock:'11:20',heading:'两个时间撞了',caption:'服务预约和报价截止都在 14:30。点「时间重叠」对照两条来源，原来的报价只更新一次。',events:[
+  {key:'coffee',app:9,at:'10:18',text:'已取餐\n订单号 LK20261212001',status:'finished',reason:'相同订单已取餐。'},
+  {key:'service',app:10,at:'11:08',text:'预约成功\n预约时间：2026-12-12 14:30\n服务地点：中心服务站\n预约编号 YY551899',
+   kind:'appointment',status:'action',title:'按时赴约 · 中心服务站',when:'今天 14:30',place:'中心服务站',minute:870,reason:'已确认预约地点和时间。'},
+  {key:'quote',app:1,from:'小禾',at:'11:20',text:'星澜项目报价截止时间改到今天 14:30',
+   status:'change',when:'今天 14:30',minute:870,reason:'同一会话更新了这份报价的截止时间。'}
+ ]},
+ {clock:'12:40',heading:'改约后空出时间',caption:'预约改到 16:00，时间冲突解除。快递已签收。到了 An 约好的时间，已保存的消息里还没看到结果。',events:[
+  {key:'parcel',app:8,at:'12:31',text:'快递已取件\n运单号 SF123456789',status:'finished',reason:'相同运单已取件。'},
+  {key:'service',app:10,at:'12:40',text:'预约已改期\n预约时间：2026-12-12 16:00\n服务地点：中心服务站\n预约编号 YY551899',
+   status:'change',when:'今天 16:00',minute:960,reason:'同一笔预约从 14:30 改到了 16:00。'}
+ ]},
+ {clock:'14:12',heading:'该收尾的都收好了',caption:'两份报价都有明确发送记录，预约已取消。现在只需留意后面的入住安排和待核对的消息。',events:[
+  {key:'hotel',app:3,at:'13:03',screen:true,text:'酒店预订成功\n酒店名称：河内湖畔酒店\n入住日期：2026-12-15\n预订编号 HT884699',
+   status:'later',kind:'hotel',title:'办理入住 · 河内湖畔酒店',place:'河内湖畔酒店',when:'12 月 15 日',reason:'已确认入住日期。未指定具体钟点。'},
+  {key:'quote',app:1,from:'小禾',at:'13:54',screen:true,text:'我：星澜项目报价已发给你',status:'finished',reason:'在同一会话看到你明确说已发出这份报价。'},
+  {key:'minh',app:1,from:'An',at:'14:01',text:'Tôi đã gửi báo giá cho bạn',status:'finished',reason:'An 发来消息说报价已发送。'},
+  {key:'service',app:10,at:'14:09',text:'预约已取消\n预约编号 YY551899',status:'cancelled',reason:'相同预约已取消。'},
+  {key:'sample',app:0,from:'小程',at:'14:12',screen:true,text:'记得周五前把样板颜色定下来',
+   status:'review',kind:'other',title:'周五前把样板颜色定下来',when:'时间待核对',reason:'这条提醒保留了原话。日期和责任人还不明确，暂不设提醒。'}
+ ]}
+];
+const sourceName=e=>[apps[e.app],e.from,e.screen?'页面':'通知'].filter(Boolean).join(' · ');
+const eventAllowed=e=>e.screen?allowed(e.app):state.perms[e.app][0];
+let playTimer,playing=false,scene=0,followID='';
+function pauseStory(){
+ playing=false;
+ clearTimeout(playTimer)
+}
+function runStory(){
+ if(!playing||which!==4||scene===dayStory.length-1)return;
+ playTimer=setTimeout(()=>{
+  if(!playing||which!==4)return;
+  scene++;
+  if(scene===dayStory.length-1)pauseStory();
+  render();runStory()
+ },6500)
+}
+function guide(){
+ $('caseTitle').textContent=options[which][0];
+ $('intro').innerHTML=which===4?'以下是模拟消息。新装时请看「首次打开」，已授权的手机会显示自己的记录。':which===0?'新安装从「今天」开始。选好来源后，手机还需配对并连接，才有页面可整理。':'切换场景会重置示例。「只看手机」可收起演示面板。';
+ $('clockTime').innerHTML=which===4?dayStory[scene].clock:'10:08';
+ if(which!==4){$('guide').innerHTML='';return}
+ const frame=dayStory[scene],last=scene===dayStory.length-1;
+ const personalized=Object.keys(state.corrections).length||dayStory.slice(0,scene+1).some(part=>part.events.some(e=>!eventAllowed(e)));
+ const caption=personalized?'已按你调整后的来源和事项整理。想再看一次完整示例，可以重置场景。':frame.caption;
+ const heading=personalized?'按你的选择整理':frame.heading;
+ $('guide').innerHTML='<div class="current-story"><div class="story-title"><b>'+frame.clock+'</b><strong>'+heading+
+  '</strong><small>模拟 · '+(scene+1)+' / '+dayStory.length+'</small></div>'+
+  '<div class="phases" aria-hidden="true">'+dayStory.map((_,i)=>'<i class="'+(i<=scene?'reached':'')+'"></i>').join('')+'</div>'+
+  '<div class="story-caption">'+caption+'</div>'+
+  '<div class="story-controls">'+btn('play',glyph(playing?'pause':last?'reset':'play',16)+(playing?'暂停':last?'重看':'播放'),'', 'aria-label="'+(playing?'暂停演示':'自动播放演示')+'"')+
+  btn('advance',(last?'从头看':'下一幕')+arrow,'advance')+'</div></div>'
+}
+function follows(){
+ const grouped=new Map();
+ if(which!==4)return [];
+ for(const frame of dayStory.slice(0,scene+1)){
+  for(const e of frame.events){
+   const old=grouped.get(e.key);
+   if(!old&&['change','finished','cancelled'].includes(e.status))continue;
+   const rec={...old,...e,screen:!!e.screen,history:[...(old?.history||[]),e]};
+   if(ended(e))rec.previous=old.status;
+   if(e.status==='change')rec.status=old.status;
+   grouped.set(e.key,rec)
+  }
+ }
+ return [...grouped.values()].flatMap(rec=>{
+  if(state.corrections[rec.key]==='hidden'||!rec.history.every(eventAllowed))return [];
+  const override=state.corrections[rec.key];
+  const side=override==='finished'?state.reopen[rec.key]:override;
+  const title=rec.key==='review'&&side==='waiting'?'等小林发报价':rec.key==='review'&&side==='action'?'给小林发报价':rec.title;
+  return [{...rec,title,status:override||rec.status,manual:!!override}]
+ })
+}
+function priority(a,b){
+ const rank=t=>t.kind==='pickup'?0:t.minute??(t.kind==='parcel'?1500:1450);
+ return rank(a)-rank(b)
+}
+const openFollows=()=>follows().filter(t=>t.status==='action').sort(priority);
+const ended=t=>t.status==='finished'||t.status==='cancelled';
+function sourceLine(t,all=false){
+ return [ended(t)?(t.status==='cancelled'?'已取消':t.manual?'已完成':'已自动完成'):t.when,
+         all?sourceName(t):apps[t.app]+' · '+t.at].filter(Boolean).join(' · ')
+}
+function followRow(t){
+ const pending=t.status==='review',waiting=t.status==='waiting';
+ const text='<span class="row-copy"><strong>'+esc(t.title)+'</strong><small>'+esc(sourceLine(t))+'</small></span>';
+ const status=pending||waiting?statusGlyph(pending?'review':'waiting'):'';
+ const leading=pending||waiting?'':btn('mark:'+t.key,glyph(ended(t)?'complete':'circle',22),'check','aria-label="'+(ended(t)?'重新打开':'完成')+esc(t.title)+'"');
+ const finish=waiting?btn('mark:'+t.key,glyph('check',17),'finish','aria-label="完成 '+esc(t.title)+'"'):'';
+ const actions=pending?'<div class="review-actions">'+btn('approve:'+t.key,'加入待办')+(t.key==='review'?btn('waitFor:'+t.key,'等对方'):'')+btn('reject:'+t.key,'忽略','sub')+'</div>':'';
+ return '<div class="automatic '+(ended(t)?'is-closed':'')+'"><div class="agenda-row">'+leading+
+  btn('follow:'+t.key,status+text+(waiting?'':arrow),'grow')+finish+'</div>'+actions+'</div>'
+}
+function conflict(){
+ const dated=openFollows().filter(t=>Number.isFinite(t.minute));
+ const i=dated.findIndex((t,i)=>i>0&&t.minute-dated[i-1].minute<30);
+ return i<1?null:dated.slice(i-1,i+1)
+}
+function overview(todayCount){
+ const todo=openFollows(),all=follows(),wait=all.filter(t=>t.status==='waiting');
+ const n=todayCount+todo.length,primary=todo[0],collision=conflict();
+ let panel='<div class="glance"><b>今天 '+n+' 件</b><i></i>等进展 '+wait.length+' 件</div>';
+ if(collision){
+  const [a,b]=collision;
+  panel+=btn('collision',glyph('alert')+'<span><strong>'+(a.minute===b.minute?'时间重叠':'时间靠得很近')+' · '+esc(a.when)+'</strong><small>'+esc(a.title+'、'+b.title)+'</small></span>'+arrow,'clash')
+ }
+ const due=wait.find(t=>t.expected!=null&&dayMinute()>=t.expected);
+ if(due)panel+=btn('follow:'+due.key,glyph('waiting')+'<span><strong>可以跟进 · '+esc(due.title)+'</strong><small>已过约定时间，已保存的记录里还没看到结果。</small></span>'+arrow,'clash');
+ if(!collision&&primary){
+  const heading=primary.kind==='pickup'?'餐品已备好':primary.when;
+  const context=primary.place&&!heading.includes(primary.place)&&!primary.title.includes(primary.place)?primary.place:
+   primary.history.length>1?'安排已更新':({work:'我的承诺',pickup:'待取餐',parcel:'待取件',appointment:'预约'})[primary.kind];
+  panel+='<div class="picked">'+contours+btn('follow:'+primary.key,'<small>'+glyph('focus',16)+'接下来 · '+esc(heading)+'</small><strong>'+
+   esc(primary.title)+'</strong><small>'+esc([context,apps[primary.app],primary.screen?'页面':'通知'].filter(Boolean).join(' · '))+'</small>','focus-copy')+
+   btn('mark:'+primary.key,glyph('check',20),'finish','aria-label="完成 '+esc(primary.title)+'"')+'</div>'
+ }else if(!n&&!wait.length&&all.some(ended)){
+  panel+='<div class="closed-note"><strong>眼下的事都收好了</strong><small>已完成的事项可以展开核对，后面的安排还在。</small></div>'
+ }
+ return panel
+}
+function followDetails(){
+ const t=follows().find(x=>x.key===followID);
+ if(!t)return draw('事项详情',note('此项已隐藏或来源权限已关闭。'));
+ const status={waiting:'等进展',action:'待办',review:'待确认',finished:'已完成',cancelled:'已取消',later:'之后'}[t.status];
+ const mark=t.status==='waiting'||t.status==='review'?statusGlyph(t.status):'';
+ const first=box('<div class="meta">'+mark+'<span class="stamp '+t.status+'">'+status+'</span><small>'+esc(t.when)+'</small></div>'+
+  '<h4 style="margin:12px 0 4px">'+esc(t.title)+'</h4><p class="signal">'+
+  esc(t.manual?'已按你的选择调整。':t.reason)+'</p>','pad day-item');
+ const evidence=head('来源 · '+t.history.length+' 条')+
+  box(row('history',esc(sourceName(t))+'<small>今天 '+t.at+'</small>','查看原文'));
+ const actions=t.status==='review'?btn('acceptFollow','加入待办','primary')+(t.key==='review'?btn('awaitFollow','等对方','soft secondary-action'):''):btn('mark:'+t.key,ended(t)?'重新打开':'标记完成','primary');
+ draw('事项详情',first+evidence+btn('dismissFollow',t.status==='review'?'忽略':'与我无关','wide center danger')+
+  note('隐藏后，这条示例不会再次加入。原始记录保留。'),actions)
+}
+function followHistory(){
+ const t=follows().find(x=>x.key===followID);
+ if(!t)return draw('来源原文',note('来源权限已关闭。'));
+ const log=t.history.slice().reverse().map(e=>'<li><small>'+esc(sourceName(e))+' · '+e.at+'</small><div class="receipt">'+esc(e.text)+'</div></li>').join('');
+ draw('来源原文',head('今天 · 最近的在前')+box('<ol class="change-list">'+log+'</ol>')+note('全部为虚构示例，不会读取设备或真实聊天。'))
+}
+function adjustFollow(key,status){
+ const old=state.corrections[key];
+ state.corrections[key]=status;
+ path=['today']; render();
+ const text={finished:'已完成',hidden:'已隐藏',waiting:'已放到等进展',review:'已恢复到待确认',later:'已恢复到之后',action:'已加入待办'};
+ toast(text[status],btn('restore:'+key+':'+(old||'auto'),'撤销'),status==='finished'?6000:8000)
+}
+
+function start(n){
+ pauseStory();scene=0;followID='';
+ apps.splice(8,apps.length-8,...(n===4?dayApps:[]));
+ which=n;sel=new Set(n===0?[]:n===3?[0,1,2,3]:n===4?[0,1,3]:[0,1]);
+ state={enabled:n!==0,tasks:[],dismiss:false,perms:apps.map(()=>[false,false,false]),pending:n===2,saved:n===2,
+        doneOpen:false,cancelledOpen:false,plans:{},refunds:{},receipts:new Set(),messages:[],corrections:{},reopen:{}};
+ if(n===4)for(const i of [1,8,9,10])state.perms[i][0]=true;
+ mode=filter=current=0;query=chat='';expanded=false;pick=new Set();voice={};reader='';trip=form=null;
+ path=['today'];if(n===1)path.push('apps');
+ $('cases').innerHTML=[4,0,1,2,3].map((i,order)=>{
+  const [a,d]=options[i];
+  return btn('case:'+i,'<i>'+glyph(['calendar','focus','summary','comments','train'][order],20)+'</i><span><b>'+a+'</b><small>'+d+'</small></span>'+arrow,'case '+(n===i?'on':''),'aria-pressed="'+(n===i)+'"')
+ }).join('');
+ if(n===3)return viewTicket(0);
+ render()
+}
+function toast(t,action='',duration=6000){clearTimeout(timeout);$('toast').innerHTML='<span>'+t+'</span>'+action;timeout=setTimeout(()=>$('toast').innerHTML='',duration)}
+function go(name){path.push(name);render()}function back(){if(path.length>1)path.pop();render()}
+function draw(title,content,bar='',top=''){
+ $('nav').innerHTML=title?btn('back',glyph('back',17)+'返回','side')+'<h2>'+title+'</h2><div class="side">'+top+'</div>':'<h2 class="today">今天<small>12 月 12 日　星期六</small></h2>'+btn('summary',glyph('summary',16)+'本地摘要','digest')+btn('menu',glyph('menu'),'more','aria-label="更多"');
+ $('screen').innerHTML=content;$('bottom').innerHTML=bar;
+}
+function taskRow(t,i){
+ return '<div class="row task">'+btn('done:'+i,glyph(t.done?'complete':'circle',22),'check','aria-label="切换完成状态"')+btn('task:'+i,'<span class="'+(t.done?'checked':'')+'">'+esc(t.when)+' '+esc(t.title)+'</span><small>'+esc(t.place||'')+'</small>','grow')+'</div>'
+}
+function today(){
+ let s='';
+ if(!sel.size&&!state.dismiss){
+  const sources=apps.slice(0,4).map((name,i)=>'<span>'+appIcon(i)+name+'</span>').join('');
+  s+=box('<div class="line"><h4>自动整理待办和行程</h4>'+btn('dismiss','×','dismiss','aria-label="不再提示，可从感知选择 App"')+'</div><p>从已保存的页面中，在本机整理约定、待办和行程。</p>'+
+   '<div class="sources">'+sources+'</div>'+btn('bundle','开启这 4 个 App 的读屏','primary wide')+
+   '<div class="pair">'+btn('quick','只开微信和 Zalo')+btn('apps','选择 App')+'</div>'+
+   '<small>通知和外部智能体权限另行设置。</small>','pad setup');
+ }
+ if(sel.size&&!state.enabled)s+=box(row('apps','读屏已暂停','查看设置'));
+ if(which===0&&sel.size&&state.enabled&&!state.saved&&!state.receipts.size)s+=box(row('connectInfo','等待本地连接','查看本地连接'));
+ const ids=visibleTrips();
+ if(ids.length)s+=head('待出行 · '+ids.length)+ids.map(i=>pass(i,true)).join('');
+ let today='',later='',done='',featured='';
+ const featuredID=openFollows().length||conflict()?-1:state.tasks.findIndex(t=>!t.done&&visibleTask(t)&&!isLater(t));
+ state.tasks.forEach((t,i)=>{
+  if(!visibleTask(t))return;
+  let line=taskRow(t,i);
+  if(t.done)done+=line;else if(isLater(t))later+=line;
+  else if(i===featuredID){
+   const description=[t.place,t.source?'Zalo · 页面':''].filter(Boolean).join(' · ');
+   featured='<div class="picked">'+contours+btn('task:'+i,'<small>'+glyph('focus',16)+'接下来 · '+esc(t.when||'未定时间')+'</small><strong>'+esc(t.title)+'</strong>'+
+       (description?'<small>'+esc(description)+'</small>':''),'focus-copy')+btn('done:'+i,glyph('check',20),'finish','aria-label="完成 '+esc(t.title)+'"')+'</div>'
+  }else today+=line
+ });
+ const automatic=follows();
+ if(which===4){
+  const action=openFollows();
+  const grouped=key=>automatic.filter(t=>t.status===key).map(followRow).join('');
+  const waiting=grouped('waiting'),uncertain=grouped('review');
+  s+=overview(state.tasks.filter(t=>!t.done&&visibleTask(t)&&!isLater(t)).length)+featured;
+  today=action.slice(conflict()?0:1).map(followRow).join('')+today;
+  if(today)s+=head('待办')+box(today);
+  if(waiting)s+=head('等进展')+box(waiting);
+  if(uncertain)s+=head('待确认')+box(uncertain);
+  later=grouped('later')+later;
+  done=grouped('finished')+done
+ }else s+=featured+(today?box(today):'');
+ const pending=state.pending&&allowed(1);
+ if(pending)s+=head('待确认 · 1')+box('<div class="automatic"><div class="agenda-row">'+btn('review',statusGlyph('review')+'<span class="row-copy"><strong>今晚，和小禾吃饭</strong><small>青屿酒家 · Zalo · 10:06</small></span>'+arrow,'grow')+'</div><div class="review-actions">'+btn('confirm','加入待办')+btn('raw','核对原文')+btn('ignore','忽略','sub')+'</div></div>');
+ if(later)s+=head('之后')+box(later);
+ const cancelled=automatic.filter(t=>t.status==='cancelled');
+ if(cancelled.length)s+=btn('expandCancelled',glyph(state.cancelledOpen?'down':'next',15)+'已取消 '+cancelled.length,'disclose')+
+    (state.cancelledOpen?box(cancelled.map(followRow).join('')):'');
+ const finished=automatic.filter(t=>t.status==='finished').length+state.tasks.filter(t=>t.done&&visibleTask(t)).length;
+ if(done)s+=btn('expandDone',glyph(state.doneOpen?'down':'next',15)+'已完成 '+finished,'disclose')+(state.doneOpen?box(done):'');
+ if(which!==4&&!ids.length&&!today&&!pending&&!featured)s+='<div class="empty-state"><i>'+glyph('complete',26)+'</i>今天暂无待办</div>';
+ if(state.enabled&&which!==4){
+  s+='<div class="sim"><small>演示 · 模拟打开购票 App</small><p>查看出票页面，返回这里看变化。</p>'+
+      '<div class="pair">'+tickets.map((t,i)=>btn('view:'+i,t.type+' '+t.id,'soft')).join('')+'</div></div>';
+  if(!state.saved&&(allowed(0)||allowed(1)))s+=btn('summary','查看聊天 App 的保存情况','fine wide center sim-note');
+ }
+ draw('',s,btn('voice',wave+' 语音','primary voice')+btn('chat',glyph('chat',20)+'对话','soft chat')+btn('add',glyph('plus',23),'plus','aria-label="添加待办" title="添加待办"'))
+}
+function appRows(){
+ const visible=apps.map((_,i)=>i).filter(i=>(!mode||sel.has(i))&&(apps[i]+(i===0?'wechatweixin':'')).toLowerCase().includes(query.trim().toLowerCase()));
+ const items=ids=>ids.map(i=>'<div class="row">'+appIcon(i)+'<span>'+apps[i]+'</span>'+sw('toggle:'+i,sel.has(i),apps[i])+btn('info:'+i,glyph('info',19),'info','aria-label="'+apps[i]+' 详情"')+'</div>').join('');
+ let html='',chat=items(visible.filter(i=>i<2)),users=visible.filter(i=>downloads().includes(i)),sys=items(visible.filter(i=>i===6||i===7));
+ if(chat)html+=head('聊天')+box(chat);
+ if(users.length)html+='<div class="btnrow">'+head('已下载 · '+users.length)+(users.filter(i=>!sel.has(i)).length>1?btn('batch','批量添加'):'')+'</div>'+box(items(users));
+ if(!query&&!mode)html+=box(row('expand','更多来源',expanded?'收起':'')+(expanded?head('系统 App')+sys:''));
+ else if(sys)html+=head('系统 App')+box(sys);
+ if(!visible.length)html+=note('没有找到匹配的 App');
+ $('appList').innerHTML=html+note('示例名单 · 仅在预览中生效')
+}
+function choose(){
+ let s='<input id="search" type="search" placeholder="搜索 App 名称" value="'+esc(query)+'">';
+ if(sel.size)s+=box('<div class="row"><span>读屏<small>已选 '+sel.size+' 个 App</small></span>'+sw('master',state.enabled,'读屏')+'</div>');
+ if(!sel.has(0)||!sel.has(1))s+=btn('quick',!state.enabled&&[...sel].every(i=>i<2)?'开启微信和 Zalo 读屏':'加入微信和 Zalo','wide soft');
+ if(!sel.has(2)||!sel.has(3))s+=btn('travelApps',!state.enabled&&[...sel].every(i=>i===2||i===3)?'开启铁路 12306 和携程旅行读屏':'加入铁路 12306 和携程旅行','wide center');
+ s+=seg(['常用与下载','已选读屏'],mode,'mode')+note('开关控制读屏。点 ⓘ 设置通知和外部智能体权限。')+'<div id="appList"></div>';
+ draw('选择 App',s,!state.enabled&&sel.size?btn('master','开启所选 '+sel.size+' 个 App 的读屏','primary'):'');appRows()
+}
+function batchScreen(review){
+ const ids=downloads().filter(i=>!sel.has(i)&&apps[i].toLowerCase().includes(query.toLowerCase())),all=ids.filter(i=>i!==5);
+ const names=(review?[...pick]:ids).map(i=>btn('pick:'+i,'<span>'+apps[i]+(i===5?' · 单选':'')+'</span><span class="blue">'+(review?'移除':glyph(pick.has(i)?'complete':'circle',20))+'</span>','row')).join('');
+ draw(review?'核对名单':'批量添加',(review?'':btn('all',all.every(i=>pick.has(i))?'取消本页批选':'选中本页可批选的 '+all.length+' 个','wide soft'))+box(names)+note(review?'仅加入读屏名单。总开关和分享权限保持原样。':'已识别的支付、银行和密码类 App 需单选。添加前可以再次核对名单。'),btn(review?'join':'check',review?'添加 '+pick.size+' 个 App':'核对 '+pick.size+' 项','primary',pick.size?'':'disabled'))
+}
+function summary(){
+ let s=seg(['全部','微信','Zalo'],filter,'filter'),allowed=state.enabled&&sel.has(1),show=allowed&&state.saved&&filter!==1;
+ if(filter){const ok=state.enabled&&sel.has(filter-1);s+=head(apps[filter-1]+' · 今天')+box(row(ok&&show?'raw':'apps','页面文字',ok?(show?'10:06:12':'今天还没保存'):'未开启')+row('info:'+(filter-1),'通知',state.perms[filter-1][0]?'今天还没保存':'未允许'))}
+ if(show)s+=head('近 7 天 · 本地要点')+box(row(allowed?'raw':'apps','「今晚」 · 吃饭 · 青屿酒家<small>Zalo · 今天 10:06</small>',allowed?'核对原文':'检查权限'));
+ else s+=box('近 7 天没有提取到要点<p>选择聊天 App，查看最近保存的文字。</p>'+btn('apps','选择 App'),'pad');
+ if(which===4){
+  const list=follows().filter(t=>!filter||t.app===filter-1);
+  s=seg(['全部','微信','Zalo'],filter,'filter')+head('今天 · 最近的在前')+
+     (list.length?box(list.sort((a,b)=>b.at.localeCompare(a.at)).map(t=>row('origin:'+t.key,esc(t.title)+'<small>'+esc(sourceName(t))+' · '+t.at+'</small>','原文')).join('')):note('暂无可查看的记录。'))+
+     btn('apps','选择 App','wide center')
+ }
+ draw('本地摘要',s)
+}
+const offset=zone=>zone==='北京时间'?480:420;
+const tripChanged=()=>{const original=state.plans[current];return trip.when!==original.when||trip.station!==original.station};
+function pass(i,compact=false){
+ const t=tickets[i],p=state.plans[i];
+ const showArrival=clockMinutes(t.arrive)-offset(t.endZone)>clockMinutes(p.when)-offset(p.zone);
+ const end=(place,time,zone)=>'<span>'+place+'<b>'+(time||'待核对')+'</b><small>'+(time?zone:'抵达时间')+'</small></span>';
+ const panel='<div class="line"><strong>'+t.type+' '+t.id+'</strong><span class="stamp">'+t.day+' · '+(p.manual?'已调整':'已出票')+'</span></div>'+
+  '<div class="route">'+end(t.from,p.when,p.zone)+'<span class="track"><i>'+glyph(i?'plane':'train',19)+'</i></span>'+end(t.to,showArrival?t.arrive:null,t.endZone)+'</div>'+
+  '<footer class="line"><span>'+t.fields+'</span>'+(compact?arrow:'')+'</footer>';
+ return compact?btn('trip:'+i,panel,'pass'):'<div class="pass">'+panel+'</div>';
+}
+function viewTicket(i,refund=false){
+ current=i;
+ const t=tickets[i],p=state.plans[i];
+ if(refund)state.refunds[i]=true;
+ if(!allowed(t.app))reader='这个 App 的读屏未开启，未读取本页。';
+ else if(state.refunds[i]){
+  state.receipts.delete(i);
+  if(p&&!p.manual){delete state.plans[i];reader='日期和班次吻合，已从「待出行」撤下。'}
+  else reader=p?'这趟行程已手动调整，请自行核对。':'这张票已取消，不会加入行程。'
+ }else{
+  state.receipts.add(i);
+  if(!p)state.plans[i]={when:t.depart,zone:t.zone,station:false};
+  reader=p?'已在「待出行」，没有重复添加。':'已自动整理到「今天」的待出行。'
+ }
+ if(page()==='reader')render();else go('reader')
+}
+function receipt(){
+ const i=current,t=tickets[i],refunded=state.refunds[i];
+ const sim=seg(['高铁票','机票'],i,'view')+head('模拟页面 · '+apps[t.app])+
+  box('<div class="receipt">'+esc(refunded?t.cancel:t.body)+'</div>','pad')+
+  box('<strong class="'+(allowed(t.app)?'green':'sub')+'">xiavis</strong><p>'+reader+'</p>'+
+      (!allowed(t.app)?btn('apps','检查购票 App 权限'):'')+
+      (refunded?'':'<div class="pair">'+btn('view:'+i,'重复查看','soft')+btn('refund:'+i,'模拟查看退票页','danger')+'</div>'),'pad tint');
+ draw('购票页面演示',sim,btn('home','返回「今天」','primary'))
+}
+function planDetail(){
+ const i=current,t=tickets[i],p=state.plans[i];
+ if(!p||!allowed(t.app))return draw('行程详情',box('行程已撤下或来源权限已关闭。','pad'));
+ const source=box(row('source','查看票据来源',apps[t.app]));
+ draw('行程详情',pass(i)+note('检票口和登机口可能变动，请以现场屏幕或承运方通知为准。')+source+head('到站提醒')+
+      box(row('tripEdit','调整时间或到达提醒',p.station?t.from:'未设置'))+
+      note('地点只用于到达提醒。示例不会读取位置或发送通知。')+
+      '<div class="sim"><small>演示 · 在购票 App 再看一次</small><div class="pair">'+
+      btn('view:'+i,'查看出票页')+btn('refund:'+i,'查看退票页','danger')+'</div></div>',
+      '',btn('tripEdit','编辑'))
+}
+function tripEditor(){
+ const t=tickets[current],change=tripChanged();
+ const hasArrival=trip.when&&clockMinutes(t.arrive)-offset(t.endZone)>clockMinutes(trip.when)-offset(trip.zone);
+ const estimate=trip.when?paddedTime((clockMinutes(trip.when)-offset(trip.zone)+420+1440)%1440):'';
+ draw('编辑行程',head(t.type+' '+t.id+' · '+t.day+'出发')+
+  box('<small>出发时间 · '+t.zone+'</small><input id="departure" aria-label="出发时间" class="wide" type="time" value="'+esc(trip.when)+'">'+
+      (estimate?'<p>手机时间 · '+estimate+'（示例 UTC+7）</p>':'')+
+      (hasArrival?'':'<small>请核对抵达时间，原票时间已不适用。</small>'),'pad')+
+  head('到站提醒 · 可选')+box(row('station',trip.station?t.from:'为出发地设置到站提醒',trip.station?'已选':'不提醒'))+
+  note(change?'手动调整后，后续退票或改签请自行核对。':'未作修改，原来的行程追踪方式保持不变。'),
+  btn('saveTrip',change?'保存行程':'完成','primary',trip.when?'':'disabled'))
+}
+function ticketsPage(){
+ const ids=[...state.receipts].filter(i=>allowed(tickets[i].app));
+ draw('近期票据',(ids.length?head('近期已出票据')+box(ids.map(i=>row('trip:'+i,tickets[i].type+' '+tickets[i].id,'已添加 · 查看行程')).join('')):
+  box('<h4>暂未找到票据</h4><p>在已允许读屏的购票 App 查看出票成功页，读到明确车次或航班号后会自动整理到「今天」。</p>','pad'))+
+  box(row('rescan','重新查找票据')+row('apps','检查购票 App 权限'))+
+  note('仅查找近 30 天已获允许的页面和通知。待付款、已取消或车次不明确的记录不会列出。'))
+}
+// A small local subset of the same explicit commands as the phone. No model, microphone or network.
+function intent(text){
+ const bare=text.trim().replace(/[。！!?？.]+$/u,'').trim(),q=bare.replace(/[，,\s]/gu,'');
+ if(/^(请)?(帮我|给我)?(查看|查一下|看看|列出|说说)?(我|我的)?(下一趟行程|下一班车|下一趟车|下次出行|待出行|行程|车票|机票|高铁票|几号出发|几点出发|什么时候出发|什么时候起飞|几点起飞|下趟行程)(有哪些|是什么|是几号|是几点|呢)?$/.test(q))return {kind:'trips'};
+ if(/^(请)?(帮我|给我)?(查看|查一下|看看|列出|说说|读一下)?(我|我的)?(今日|今天)(我|我的)?还?(有(哪些|什么|多少|几件|几个))?(待办(事项)?|安排|任务|要做的事|事情)(有哪些|有什么|有几件|是什么|吗|呢)?$/.test(q)||
+    ['今天要做什么','我今天要做什么','今天还要做什么','今天要干什么','我的待办','查看待办'].includes(q))return {kind:'today'};
+ const focus={
+  waiting:['我在等谁回复','我还在等谁回复','我在等谁','谁还没回我','还有谁没回我','还有谁没回复','我在等什么','等进展','哪些事在等进展','有什么在等进展'],
+  first:['今天先做什么','今天先做什么好','我今天先做什么','我今天应该先做什么','先做什么','现在先做什么','今天先处理什么','今天最要紧的事','下一件事是什么'],
+  collect:['还有什么没取','我还有什么没取','有什么要取的','有什么快递要取','有哪些待取件','待取件','有什么要取','还有什么要取','还有哪些没取'],
+  commitments:['我答应了谁什么','我答应谁什么','我答应过什么','我答应了什么','我答应了哪些事','我答应过谁','我还有哪些承诺'],
+  checkBack:['有什么要跟进','有什么该跟进的','我该催谁','哪些事该跟进了','今天要跟进什么'],
+  conflicts:['时间有冲突吗','有没有时间冲突','哪些安排冲突了'],
+  todayConflict:['今天有冲突吗','今天时间冲突吗','今天有没有时间冲突'],
+  tomorrowConflict:['明天有冲突吗','明天时间冲突吗','明天有没有时间冲突']
+ };
+ for(const [kind,forms] of Object.entries(focus))if(forms.includes(q))return {kind};
+ if(/[?？]/.test(text))return null;
+ const start=/^(请\s*)?((帮我|给我)?(添加|新增|加|记|新建)(一?个|一?条)?待办(事项)?|(帮我|给我)?提醒(一下)?我(一下)?|(帮我|给我)记(一下|下|个事|一件事)|add a to-?do:|remind me (to )?)[\s，,：:]*/i;
+ const timeFirst=bare.match(/^((?:明天|后天|今天|今晚)(?:早上|晚上|上午|中午|下午)?(?:\s*[一二三四五六七八九十两\d]{1,3}\s*(?:点半?|:\d\d))?)提醒我(.+)$/);
+ const title=timeFirst?timeFirst[1]+timeFirst[2]:start.test(bare)?bare.replace(start,'').trim():null;
+ if(title===null||/^(怎么|如何|为什么|什么意思|是什么意思|是什么|有哪些|这个功能|的功能|功能|是否|可以吗|了吗|有什么|要不要|的是谁|这句话|这几个字|是什么时候|是哪天|是什么时间|几点了)|(吗|么|呢|是不是|好不好|可不可以|怎么办|怎么用)$/.test(title))return null;
+ return {kind:'add',title}
+}
+function schedule(text){
+ const named=/^(今天|今晚|明天|后天)(?:\s*(?:早上|上午|中午|下午|晚上))?(?:\s*[一二三四五六七八九十两\d]{1,3}\s*(?:点半?|[:：]\d{2}))?/;
+ const time=text.match(named)?.[0]||'';
+ const action=text.slice(time.length).replace(/^[，,\s]+/,'');
+ return action?{title:action,when:time}:{title:text,when:''}
+}
+function addItem(t,merge){
+ const key=x=>(x.when+x.title).replace(/[\s,，]/g,'').toLowerCase();
+ const existing=merge?state.tasks.findIndex(x=>!x.done&&visibleTask(x)&&key(x)===key(t)):-1;
+ const i=existing>=0?existing:state.tasks.push(t)-1;
+ return {message:existing>=0?'已在待办中':'已记入待办',action:'task:'+i,label:'查看待办'}
+}
+const localExamples=[6,5,7,8,9,10];
+const voiceTime=/^(?:今晚|明晚|今天|明天|后天|明早|今早)(?:\s*(?:早上|上午|中午|下午|晚上))?(?:\s*[一二三四五六七八九十两\d]{1,3}\s*(?:点半?|[:：]\d{2}))?/;
+function voiceIntent(text){
+ const request=intent(text);
+ if(request)return request;
+ const line=text.trim().replace(/[。！!.]+$/u,'').trim();
+ if(!voiceTime.test(line)||[...line].length>80||/[?？\n]|不|没|别|取消|改到|能否|可以|可能|要不要|怎么|是否|为什么|如果|说|谁|暂定|哪个|哪里|或者|几点/.test(line))return null;
+ const action=line.replace(voiceTime,'').replace(/[，,\s]/g,'');
+ const direct=/^(?:[交发]报价(?:单)?|提交(?:报价|报告|资料|文件)|开会|回电话|(?:给[\p{Script=Han}A-Za-z]{1,8})?打电话|(?:(?:和|跟|请)[\p{Script=Han}A-Za-z]{1,8})?(?:在[\p{Script=Han}A-Za-z]{2,16}(?:餐厅|酒家|饭店))?(?:吃饭|吃晚饭|吃午饭|见面))$/u;
+ return direct.test(action)?{kind:'add',title:line}:null
+}
+function answer(text,spoken=false,saveDraft=false){
+ const request=(spoken?voiceIntent(text):intent(text))||(saveDraft?{kind:'add',title:text.trim()}:null);
+ if(!request)return null;
+ if(request.kind!=='add')return {query:request.kind};
+ const title=request.title.trim(),when=title.match(voiceTime)?.[0]||'';
+ const action=title.slice(when.length).replace(/^[，,\s]+/,'');
+ if(!action||[...title].length>280)return {message:'请写 1 到 280 个字，比如「提醒我明天上午 9 点交报价」。',error:true};
+ return addItem(when?{title:action,when}:schedule(title),true)
+}
+function localCard(icon,title,rows='',action=btn('home','看今天')){
+ const mark=icon==='waiting'?statusGlyph('waiting'):'<span class="badge">'+glyph(icon,19)+'</span>';
+ return box('<div class="local-head">'+mark+'<b>'+esc(title)+'</b>'+action+
+  btn('dismissLocal','×','','aria-label="收起本机结果" title="收起本机结果"')+'</div>'+rows,'local-card')
+}
+function localItem(t){
+ return row(t.key?'follow:'+t.key:'task:'+t.id,esc(t.title)+(t.when?'<small>'+esc(t.when)+'</small>':''))
+}
+function closeTimes(tasks){
+ const timed=tasks.map(t=>{
+  if(Number.isFinite(t.minute))return t;
+  const m=t.when?.match(/(\d{1,2})[:：](\d\d)/);
+  return m?{...t,minute:Number(m[1])*60+Number(m[2])}:null
+ }).filter(Boolean).sort((a,b)=>a.minute-b.minute);
+ const i=timed.findIndex((t,i)=>i>0&&t.minute-timed[i-1].minute<30);
+ return i<1?[]:timed.slice(i-1,i+1)
+}
+function dayReply(query,expanded){
+ const tasks=openFollows(),waiting=follows().filter(t=>t.status==='waiting');
+ const personal=state.tasks.map((t,id)=>({...t,id})).filter(t=>!t.done&&visibleTask(t));
+ const today=[...tasks,...personal.filter(t=>!isLater(t))];
+ const lists={waiting,today,first:today,collect:tasks.filter(t=>t.kind==='pickup'||t.kind==='parcel'),
+  commitments:tasks.filter(t=>t.kind==='work'),checkBack:waiting.filter(t=>Number.isFinite(t.expected)&&t.expected<=dayMinute())};
+ let items=lists[query],title,icon;
+ if(!items){
+  const range=query==='todayConflict'?'今天':query==='tomorrowConflict'?'明天':'今明两天';
+  items=range==='明天'?[]:closeTimes(today);
+  if(!items.length&&range!=='今天')items=closeTimes(personal.filter(t=>t.date==='2026-12-13'||/^(明天|明晚|明早)/.test(t.when)));
+  title=items.length?'这两件事相隔不到半小时':range+'没发现时间靠近的待办';icon='calendar'
+ }else{
+  const n=items.length;
+  const headings={
+   today:['summary','今天暂无待办','今天还有 '+n+' 件待办'],
+   first:['focus','今天暂无要处理的待办','建议先看这件'],
+   waiting:['waiting','暂无等待中的事','有 '+n+' 件事在等进展'],
+   collect:['parcel','暂无待取的物品','还有 '+n+' 件待取'],
+   commitments:['summary','暂无未完成的承诺','还有 '+n+' 件答应过的事'],
+   checkBack:['waiting','暂无已到约定时间的跟进','有 '+n+' 件事已到约定时间，暂未看到结果']
+  };
+  icon=headings[query][0];title=headings[query][n?2:1]
+ }
+ const limit=query==='first'?1:2;
+ const more=query!=='today'&&items.length>limit?btn('showMatches',expanded?'收起':'看全部'):undefined;
+ return localCard(icon,title,items.slice(0,expanded?items.length:limit).map(localItem).join(''),more)
+}
+function response(r){
+ if(r.query==='trips'){
+  const ids=visibleTrips();
+  return localCard('train',ids.length?'有 '+ids.length+' 趟行程待出发':'暂无待出行的行程',ids.slice(0,2).map(id=>{
+   const t=tickets[id],p=state.plans[id];
+   return row('trip:'+id,'<strong>'+esc(t.day+' '+p.when+' · '+p.zone)+'</strong><br>'+esc(t.type+' '+t.id+' · '+t.from+' → '+t.to)+'<small>'+esc(t.fields)+'</small>')
+  }).join(''))
+ }
+ if(r.query)return dayReply(r.query,r.expanded);
+ if(!r.action)return localCard('info',r.message,'',btn('correctLocal','修改原话'));
+ const id=Number(r.action.split(':')[1]),item=state.tasks[id];
+ if(!item||!visibleTask(item))return localCard('summary','这件待办暂不可用');
+ const note=item.done||/点|\d[:：]\d/.test(item.when)?'':'<small>未设定时提醒</small>';
+ return localCard('complete',item.done?'已完成':r.message,localItem({...item,id})+note,btn('localEdit:'+id,'编辑'))
+}
+function processVoice(text,save=false){
+ const r=answer(text,true,save);
+ voice={text,reply:r&&!r.error?r:null,draft:!r||r.error,error:r?.error?r.message:''};
+ render()
+}
+function voiceSheet(){
+ let s='<div class="voice-stage"><div class="pulse">'+wave+'</div>';
+ if(voice.reply)s+=response(voice.reply)+btn('voiceAgain','再说一句','primary');
+ else if(voice.draft)s+=
+  (voice.error?'<p>'+esc(voice.error)+'</p>':'<p>尚未保存，可修改后再处理</p>')+
+  (voice.denied?btn('voiceSettings','打开系统设置','wide'):'')+
+  '<input id="draft" class="wide" maxlength="280" placeholder="也可以输入或修改文字" value="'+esc(voice.text)+'">'+
+  '<div id="draftActions"></div>';
+ else s+='<h4>正在听</h4><p>试试「今天先做什么」或「我在等谁回复」</p>'+
+  btn('voiceStop','说完了','primary stop')+btn('type','改用文字','wide')+
+  btn('voiceDemo',voice.demo?'收起模拟示例':'模拟识别 · 不会打开麦克风','demo-switch','aria-expanded="'+!!voice.demo+'"')+
+  '<div class="sim'+(voice.demo?' reveal':'')+'"><small>语音模拟 · 不会打开麦克风</small><p>选择一句话，模拟识别结果。</p>'+
+  box([...localExamples,1,2,0,4,3].map(i=>row('say:'+i,esc(samples[i]))).join(''))+
+  btn('voiceDenied','模拟未授权','wide')+'</div>';
+ draw('本机语音',s+'</div>');
+ $('nav').innerHTML='<div class="side"></div><h2>本机语音</h2><div class="side">'+btn('back','关闭')+'</div>';
+ if(voice.draft)draftActions()
+}
+function draftActions(){
+ const text=voice.text.trim();
+ $('draftActions').innerHTML=(text?btn('process',voiceIntent(text)?'按文字处理':'记为待办','primary')+
+    btn('transfer','带到对话草稿','wide'):'')+
+    btn('voiceAgain',voice.denied?'重试语音':text?'重新说':'开始说话',text||voice.denied?'wide':'primary')
+}
+function chatSheet(){
+ const current=state.messages[0];
+ let s='<div class="local-start">';
+ if(!current&&!state.moreQueries){
+  const mark='<svg viewBox="0 0 80 80" width="80" height="80" aria-hidden="true">'+
+   '<rect x="6" y="9" width="68" height="70" rx="15" fill="#faf3df"/>'+
+   '<rect x="18" y="25" width="8" height="8" rx="3" fill="#bf7139"/>'+
+   '<path d="M22 44h.1M22 59h.1" stroke="#98afa3" stroke-width="8" stroke-linecap="round"/>'+
+   '<path d="M35 29h25M35 44h25M35 59h17" stroke="#133c41" stroke-width="4.5" stroke-linecap="round"/></svg>';
+  const greeting=dayMinute()<660?'早上好，':'下午好，';
+  s+='<div class="intro">'+mark+'<h4>'+greeting+'<span>你想问 xiavis 什么？</span></h4></div>'
+ }
+ if(state.moreQueries)s+=box(localExamples.map((i,n)=>btn('ask:'+i,glyph(['focus','waiting','parcel','summary','reset','calendar'][n],19)+'<span>'+esc(samples[i].slice(0,-1))+'</span>','row')).join(''),'local-menu');
+ s+='<div class="local-queries">'+btn('ask:1',glyph('summary',17)+'今日待办')+btn('ask:2',glyph('calendar',17)+'下趟行程')+
+  btn('moreQueries',glyph('menu',20),'','aria-label="更多本机查询" title="更多本机查询" aria-expanded="'+!!state.moreQueries+'"')+'</div>';
+ if(current&&!state.moreQueries)s+=response(current.reply);
+ s+='<div class="sim-note">'+note('待办和行程在本机处理。离线预览没有连接模型。')+'</div></div>';
+ draw('对话',s,'<input id="message" autocomplete="off" enterkeyhint="send" maxlength="320" placeholder="输入问题或待办指令" value="'+esc(chat)+'">'+btn('send','发送','soft'))
+}
+function send(text,shortcut=false){
+ text=text.trim();if(!text)return;
+ const reply=answer(text)||{message:'这句话没有保存。普通对话需要模型，试试「提醒我今晚给小禾打电话」。'};
+ state.messages=[{text,reply}];state.moreQueries=false;if(!shortcut)chat='';render();$('screen').scrollTop=$('screen').scrollHeight
+}
+function editBar(){
+ const quick=focusID==='new',invite=focusID==='proposal';
+ const caption=quick?'添加待办':invite?'核对邀约':'编辑待办';
+ $('nav').innerHTML=btn('back','取消','side')+'<h2>'+caption+'</h2><div class="side">'+
+  btn('save',quick?'添加':invite?'加入待办':'保存','commit',form.title.trim()?'':'disabled')+'</div>';
+ if(form.when==='从标题识别'){
+  const label=schedule(form.title.trim()).when;
+  $('recognized').innerHTML=note(label?'已识别 · '+esc(label):form.title.trim()?'未识别到时间，可以直接添加或选择安排。':'写一句话，按键盘「完成」即可添加。')
+ }
+}
+function editor(){
+ const quick=focusID==='new';
+ let opts=[...(quick?['从标题识别']:[]),'今天','今晚','明天','仅选日期','具体时间','未安排'];if(form.when&&!opts.includes(form.when))opts.push(form.when);
+ let s=head('一句话')+'<div class="inline-input"><input id="title" aria-label="待办标题" enterkeyhint="done" class="wide" placeholder="例如 明天 14:00 开会" maxlength="280" value="'+esc(form.title)+'">'+
+    btn('dictate',glyph('voice',21),'','aria-label="模拟听写" title="模拟听写，不会使用麦克风"')+'</div>'+
+   head('安排')+'<select class="wide" id="when" aria-label="安排">'+opts.map(v=>'<option '+(v===form.when?'selected':'')+'>'+esc(v)+'</option>').join('')+'</select>';
+ if(['具体时间','仅选日期'].includes(form.when))s+='<input id="date" class="wide" type="date" aria-label="日期" min="'+demoDay+'" value="'+esc(form.date||demoDay)+'">';
+ if(form.when==='具体时间')s+='<input id="clock" aria-label="时间" class="wide" type="time" value="'+esc(form.clock||'')+'">';
+ else s+=form.when==='从标题识别'?'<div id="recognized"></div>':note('只记录安排，不发送定时通知。');
+ if(focusID==='proposal')s+=head('来源')+box(row('raw','核对原文','Zalo · 今天 10:06'));
+ s+=box(row('moreDetails','地点与备注（选填）',form.details?'收起':'展开'));
+ if(form.details)s+=head('地点')+'<input id="place" class="wide" placeholder="地点名称" value="'+esc(form.place||'')+'">'+
+                    head('地址')+'<input id="address" class="wide" placeholder="街道或门牌号" value="'+esc(form.address||'')+'">'+
+                    head('备注')+'<input id="memo" class="wide" placeholder="补充细节" value="'+esc(form.memo||'')+'">';
+ draw('添加待办',s);
+ editBar();
+ if(quick&&!form.title)$('title').focus()
+}
+function render(keep=false){
+ const top=$('screen').scrollTop;clearTimeout(timeout);$('toast').innerHTML='';guide();
+ switch(page()){
+ case 'today':today();break;
+ case 'follow':followDetails();break;
+ case 'history':followHistory();break;
+ case 'collision':{
+  const nearby=conflict();
+  draw('时间重叠',nearby?head('今天 · '+nearby[0].when.replace('今天 ',''))+box(nearby.map(followRow).join(''))+
+   note('点击事项核对来源。只有收到明确的改期记录才会更新安排。'):note('已没有重叠的安排。'));break
+ }
+ case 'menu':draw('更多',box(row('sense','感知')+row('demo','记忆')+row('places','地点')+row('settings','设置')));break;
+ case 'connectInfo':draw('本地连接',box('<h4>等待本地连接</h4><p>手机会显示当前配对和连接状态，按提示完成设备配对后，才可读取已选 App 的页面。</p>','pad')+note('离线预览不会连接或更改你的手机。'));break;
+ case 'settings':draw('设置',head('连接和权限')+box(row('connectInfo','本地连接')+row('demo','外部智能体')+row('apps','选择 App','已选 '+sel.size+' 个')+row('apps','读屏设置')));break;
+ case 'sense':draw('感知',box(row('apps','选择 App',state.enabled?'已开启':'已暂停')+row('summary','本地摘要')+row('zalo','微信与 Zalo'))+note('预览中不可连接 iPhone。'));break;
+ case 'apps':choose();break;
+ case 'batch':case 'check':batchScreen(page()==='check');break;
+ case 'info':draw(apps[detailID],box(['允许保存通知','允许外部智能体查摘要','允许外部智能体取原文'].map((n,i)=>'<div class="row"><span>'+n+'</span>'+sw('perm:'+i,state.perms[detailID][i],n)+'</div>').join(''))+note('只读页面无需快捷指令。导入通知需要单独设置快捷指令。原文临时授权需要系统验证。'));break;
+ case 'summary':summary();break;
+ case 'raw':draw('已保存的文字',head('Zalo · 小禾 · 今天 10:06')+box('<h4>今晚一起吃饭好吗？</h4>在青屿酒家。','pad')+note('消息是询问语气，先进入待确认。仅有“今晚”时不会自动安排具体钟点。'),state.pending&&!path.includes('edit')?btn('review','编辑后加入待办','primary'):'');break;
+ case 'edit':editor();break;
+ case 'task':{
+ const t=state.tasks[focusID];draw('待办详情',box('<h4>'+esc(t.title)+'</h4>'+esc(t.when||'未安排')+(t.done?' · 已完成':''),'pad')+head('地点')+box((t.place?'<div class="map"><span>'+glyph('pin',17)+esc(t.place)+'</span></div>':'')+esc(t.place||'地点待确认')+(t.address?'<p>'+esc(t.address)+'</p>':''),'pad')+(t.memo?head('备注')+box(esc(t.memo),'pad'):'')+(t.source?head('来源')+box(row('raw','Zalo · 小禾','核对原文')):'')+note('示意地图，不调用导航。'),btn('done:'+focusID,t.done?'重新打开':'标记完成','primary'),btn('edit','编辑'));break}
+ case 'places':draw('地点',head('行程')+box(visibleTrips().map(i=>row('trip:'+i,tickets[i].type+' '+tickets[i].id,'已添加')).join('')+row('tickets','查找遗漏的票据'))+
+  note('明确出票的记录会自动整理到「今天」的待出行。地点只用于到达提醒。')+
+  head('添加地点')+box(row('demo','在地图上搜索地点')+row('demo','使用当前位置')+row('demo','只保存名称')));break;
+ case 'tickets':ticketsPage();break;
+ case 'reader':receipt();break;
+ case 'trip':planDetail();break;
+ case 'tripEdit':tripEditor();break;
+ case 'station':draw('选择出发地',box('<div class="map"><span>'+glyph('pin',17)+tickets[current].from+'</span></div>'+tickets[current].from+' · 示例地点','pad')+note('示意地图，不读取真实位置。'),btn('confirmStation','确认地点','primary')+btn('offStation','不提醒'));break;
+ case 'source':{
+  const t=tickets[current];
+  draw('票据来源',allowed(t.app)&&state.plans[current]?head(apps[t.app]+' · 页面文字')+box('<div class="receipt">'+esc(t.body)+'</div>','pad')+note('示例票据 · 仅用于核对，未读取手机。'):note('已暂停此来源或行程已撤下。'));break}
+ case 'voice':voiceSheet();break;
+ case 'chat':chatSheet();break;
+ }
+ $('screen').scrollTop=keep?top:0
+}
+function click(code){
+ const [a,v,prev]=code.split(':'),i=Number(v);
+ if(a==='phoneMode'){
+  const phone=!document.documentElement.classList.contains('phone');
+  document.documentElement.classList.toggle('phone',phone);
+  $('phoneMode').textContent=phone?'返回演示':'只看手机';
+  if(phone&&playing){pauseStory();guide()}
+  return
+ }
+ if(a==='appearance'){
+  const dark=!document.documentElement.classList.contains('dark');
+  document.documentElement.classList.toggle('dark',dark);
+  $('appearance').innerHTML=glyph(dark?'sun':'moon',18);
+  return
+ }
+ if(a==='play'){
+  if(playing){pauseStory();return guide()}
+  if(scene===dayStory.length-1)start(4);
+  path=['today'];playing=true;render();return runStory()
+ }
+ if(playing){pauseStory();guide()}
+ if(a==='advance'){
+  if(scene===dayStory.length-1)return start(4);
+  scene++;path=['today'];return render()
+ }
+ if(a==='case')return start(i);if(a==='reset')return start(which);if(a==='back')return back();
+ switch(a){
+ case 'approve':return adjustFollow(v,'action');
+ case 'waitFor':return adjustFollow(v,'waiting');
+ case 'reject':return adjustFollow(v,'hidden');
+ case 'follow':followID=v;return go('follow');
+ case 'origin':followID=v;return go('history');
+ case 'dismissFollow':return adjustFollow(followID,'hidden');
+ case 'acceptFollow':return adjustFollow(followID,'action');
+ case 'awaitFollow':return adjustFollow(followID,'waiting');
+ case 'mark':{
+  const task=follows().find(t=>t.key===v);
+  if(!task)return back();
+  if(!ended(task))state.reopen[v]=task.status;
+  return adjustFollow(v,ended(task)?(state.reopen[v]||task.previous||task.history[0].status):'finished')
+ }
+ case 'restore':if(prev==='auto')delete state.corrections[v];else state.corrections[v]=prev;break;
+ case 'demo':return toast('离线预览未连接此服务。');
+ case 'home':path=['today'];return render();
+ case 'bundle':case 'quick':case 'travelApps':{
+  const ids=a==='quick'?[0,1]:a==='travelApps'?[2,3]:[0,1,2,3];
+  if([...sel].every(k=>ids.includes(k)))state.enabled=true;
+  ids.forEach(k=>sel.add(k));
+  mode=0;render();
+  return toast(state.enabled?('已开启 '+sel.size+' 个 App 的读屏'):'已加入名单，读屏仍暂停')
+ }
+ case 'dismiss':state.dismiss=true;break;
+ case 'apps':query='';mode=0;return go('apps');
+ case 'toggle':sel.has(i)?sel.delete(i):sel.add(i);if(!sel.size)state.enabled=false;break;
+ case 'master':state.enabled=!state.enabled;break;
+ case 'mode':mode=i;break;
+ case 'expand':expanded=!expanded;break;
+ case 'info':detailID=i;return go('info');
+ case 'perm':state.perms[detailID][i]=!state.perms[detailID][i];break;
+ case 'batch':pick=new Set();return go('batch');
+ case 'all':{const ids=downloads().filter(k=>k!==5&&!sel.has(k)&&apps[k].toLowerCase().includes(query.toLowerCase()));let remove=ids.every(k=>pick.has(k));ids.forEach(k=>remove?pick.delete(k):pick.add(k));break}
+ case 'pick':pick.has(i)?pick.delete(i):pick.add(i);break;
+ case 'join':pick.forEach(n=>sel.add(n));path.splice(-2);render();return toast('已添加 '+pick.size+' 个 App');
+ case 'summary':filter=0;return go('summary');
+ case 'zalo':filter=2;return go('summary');
+ case 'filter':filter=i;break;
+ case 'ignore':state.pending=false;render();return toast('已收起',btn('restoreInvite','撤销'),8000);
+ case 'restoreInvite':if(allowed(1)&&state.saved&&!state.tasks.some(t=>t.source))state.pending=true;break;
+ case 'confirm':state.pending=false;state.tasks.push({...example});render();return toast('已加入待办 · 仅记录今晚',btn('task:'+(state.tasks.length-1),'查看'));
+ case 'task':focusID=i;return go('task');
+ case 'expandCancelled':state.cancelledOpen=!state.cancelledOpen;break;
+ case 'expandDone':state.doneOpen=!state.doneOpen;break;
+ case 'done':{let t=state.tasks[i];t.done=!t.done;render();return toast(t.done?'已完成':'已重新打开',btn('undo:'+i,'撤销'))}
+ case 'undo':state.tasks[i].done=!state.tasks[i].done;break;
+ case 'add':focusID='new';form={title:'',when:'从标题识别',details:false};return go('edit');
+ case 'edit':{const t=state.tasks[focusID];form={...t,when:t.when||'未安排',details:!!(t.place||t.address||t.memo)};return go('edit')}
+ case 'review':focusID='proposal';form={...example,details:true};return go('edit');
+ case 'moreDetails':form.details=!form.details;break;
+ case 'dictate':form.title=(form.title.trim()+' 明天 14:00 开会').trim();break;
+ case 'save':{
+  const title=form.title.trim();
+  if(!title||[...title].length>280)return toast('请写 1 到 280 个字');
+  const t={...form,title};
+  if(t.when==='具体时间'||t.when==='仅选日期'){
+   const timed=t.when==='具体时间';
+   if(t.date===undefined)t.date=demoDay;
+   if(!t.date||t.date<demoDay)return toast('请核对日期');
+   if(timed&&(!t.clock||t.date===demoDay&&clockMinutes(t.clock)<=dayMinute()))return toast('请选择未来的提醒时间。');
+   t.when=dayLabel(t.date)+(timed?' '+t.clock:'');
+   if(!timed)delete t.clock
+  }else if(typeof focusID!=='number'||t.when!==state.tasks[focusID].when){delete t.date;delete t.clock}
+  if(t.when==='从标题识别')Object.assign(t,schedule(title));
+  if(t.when==='未安排')t.when='';
+  if(typeof focusID==='number'){state.tasks[focusID]=t;return back()}
+  if(focusID==='proposal')state.pending=false;
+  const merge=focusID==='new'&&form.when==='从标题识别'&&![form.place,form.address,form.memo].some(v=>v?.trim());
+  const reply=addItem(t,merge);path=['today'];render();return toast(reply.message,btn(reply.action,'查看'))}
+ case 'view':return viewTicket(i);
+ case 'refund':return viewTicket(i,true);
+ case 'trip':if(!visibleTrips().includes(i))return toast('这趟行程暂时不可用');current=i;return go('trip');
+ case 'rescan':render();return toast('已重新查找近期票据');
+ case 'tripEdit':trip={...state.plans[current]};return go('tripEdit');
+ case 'confirmStation':case 'offStation':trip.station=a==='confirmStation';return back();
+ case 'saveTrip':if(!tripChanged())return back();
+  state.plans[current]={...trip,manual:true};back();return toast('已更新示例行程');
+ case 'voice':voice={};return go('voice');
+ case 'voiceDemo':voice.demo=!voice.demo;break;
+ case 'voiceAgain':voice={retry:voice.draft?voice.text:''};return render();
+ case 'voiceStop':case 'voiceDenied':case 'type':{
+  const text=voice.retry||'',denied=a==='voiceDenied';
+  const error=denied?'语音需要麦克风和语音识别权限，也可以直接打字。':a==='type'?'':text?'没听完整，已保留文字，请核对后再处理。':'没听清，请再说一次或打字。';
+  voice={draft:true,text,denied,error};render();if(a==='type')$('draft').focus();return
+ }
+ case 'voiceSettings':return toast('离线预览不会打开系统设置。');
+ case 'say':return processVoice(samples[i]);
+ case 'process':if(voice.text.trim())return processVoice(voice.text,true);break;
+ case 'transfer':chat=voice.text;path.pop();state.moreQueries=false;state.messages=[];go('chat');return $('message').focus();
+ case 'chat':state.moreQueries=false;state.messages=[];return go('chat');
+ case 'moreQueries':state.moreQueries=!state.moreQueries;return render();
+ case 'ask':return send(samples[i],true);
+ case 'send':return send(chat);
+ case 'correctLocal':chat=state.messages[0].text;state.messages=[];render();return $('message').focus();
+ case 'localEdit':focusID=i;return click('edit');
+ case 'dismissLocal':if(page()==='voice')voice={draft:true,text:''};else state.messages=[];return render();
+ case 'showMatches':{const reply=page()==='voice'?voice.reply:state.messages[0].reply;reply.expanded=!reply.expanded;return render()}
+ case 'places':if(page()==='menu')path.pop();return go(a);
+ case 'sense':case 'settings':if(page()==='menu')path.pop();return go(a);
+ default:return go(a)
+ }
+ render(true)
+}
+document.addEventListener('click',e=>{let b=e.target.closest('[data-do]');if(b&&!b.disabled)click(b.dataset.do)});
+document.addEventListener('input',e=>{
+ let {id,value}=e.target;
+ if(id==='search'){query=value;appRows()}
+ if(['title','place','date','clock','memo','address'].includes(id))form[id]=value;
+ if(id==='title')editBar();
+ if(id==='message')chat=value;
+ if(id==='draft'){voice.text=value;draftActions()}
+});
+document.addEventListener('change',e=>{
+ let {id,value}=e.target;
+ if(id==='when'){
+  const old=form.when==='从标题识别'?schedule(form.title).when:form.when;
+  if(value==='具体时间'||value==='仅选日期'){
+   if(form.when!=='具体时间'&&form.when!=='仅选日期'){
+    form.date=/^(明天|明晚|明早)/.test(old)?'2026-12-13':old.startsWith('后天')?'2026-12-14':form.date||demoDay;
+    form.clock=old.match(/\d{1,2}:\d{2}/)?.[0]?.padStart(5,'0')||form.clock||(/晚/.test(old)?'18:00':/下午/.test(old)?'15:00':paddedTime(dayMinute()+60))
+   }
+  }else{delete form.date;delete form.clock}
+  form.when=value;render(true)
+ }
+ if(id==='departure'){trip.when=value;render(true)}
+});
+document.addEventListener('keydown',e=>{
+ if(e.isComposing||e.keyCode===229||e.key!=='Enter'||e.repeat)return;
+ if(e.target.id==='title'&&focusID==='new'){e.preventDefault();click('save')}
+ if(e.target.id==='message'){e.preventDefault();click('send')}
+});
+if(typeof window!=='undefined'){
+ const dark=window.matchMedia('(prefers-color-scheme: dark)').matches;
+ document.documentElement.classList.toggle('dark',dark);
+ $('appearance').innerHTML=glyph(dark?'sun':'moon',18);
+}
+start(typeof window!=='undefined'&&window.location?.hash==='#first'?0:4)
+</script></body></html>

@@ -5,7 +5,8 @@ import shutil
 import subprocess
 import sys
 
-BASE = "794f2325079e43cf5602d40ab9d2987803773634"
+LAB = json.loads((Path(__file__).resolve().parents[1] / "Poki.lock.json").read_text(encoding="utf-8"))["lab"]
+BASE = LAB["commit"]
 BUNDLE = "local.xiaminger.ios.beta"
 NAME = "xiavis Lab"
 SCHEME = "xiavisbeta"
@@ -20,10 +21,11 @@ def prepare(root):
         raise SystemExit(f"Expected the Poki checkout root at {BASE}")
     if git("status", "--porcelain", "--untracked-files=no"):
         raise SystemExit("Use a clean, disposable checkout")
-    patch = str(HERE / "poki-0.5.4-beta.1.patch")
+    patch = str(HERE / LAB["patch"])
     git("apply", "--check", "--whitespace=error", "--", patch)
     ios = root / "native/ios-app"
-    private = HERE.parent / "UpstreamPoki/native/ios-app"
+    bridge = HERE.parent / "Integration/native/ios-app"
+    private = HERE.parent / "Xiavis/native/ios-app"
     project = ios / "project-base.yml"
     text = project.read_text(encoding="utf-8")
     settings = {
@@ -44,7 +46,7 @@ def prepare(root):
     git("apply", "--whitespace=error", "--", patch)
     project.write_text(text.replace("nz.zheha.poki.pairing", BUNDLE + ".pairing"), encoding="utf-8")
     for path in ("scripts/make-assets.sh", "scripts/make-launch-art.swift", "Poki/LaunchArt/LaunchScreen.storyboard"):
-        shutil.copy2(private / path, ios / path)
+        shutil.copy2(bridge / path, ios / path)
     shutil.copytree(private / "Poki/BrandArt", ios / "Poki/BrandArt")
     localized = ios / "Poki/InfoPlist.xcstrings"
     catalog = json.loads(localized.read_text(encoding="utf-8"))
