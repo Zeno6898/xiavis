@@ -87,14 +87,30 @@ with tempfile.NamedTemporaryFile(mode="w", suffix=".yml", dir=project.parent) as
     subprocess.run(["xcodegen", "generate", "--spec", spec.name], check=True)
 PYCODE
 
-device=$(xcrun simctl create "xiavis smoke test" "$device_type" "$runtime")
+device=""
 cleanup() {
+  [[ -n "$device" ]] || return 0
   xcrun simctl shutdown "$device" >/dev/null 2>&1 || true
   xcrun simctl delete "$device" >/dev/null 2>&1 || true
+  device=""
 }
 trap cleanup EXIT
-xcrun simctl boot "$device"
-xcrun simctl bootstatus "$device" -b
+# bootstatus can exit successfully even after a failed first-boot migration.
+# Check launchd inside our disposable simulator before running any test.
+for attempt in 1 2; do
+  device=$(xcrun simctl create "xiavis smoke test $attempt" "$device_type" "$runtime")
+  if xcrun simctl boot "$device" \
+    && xcrun simctl bootstatus "$device" -b \
+    && xcrun simctl spawn "$device" launchctl list >/dev/null; then
+    break
+  fi
+  if [[ "$attempt" == 2 ]]; then
+    echo "::error::Duo simulator could not boot on either attempt"
+    exit 1
+  fi
+  echo "::warning::Duo simulator did not finish booting. Trying a fresh device."
+  cleanup
+done
 bash native/ios-app/scripts/inprocess-sim/duo-panel-shot.sh "$device"
 build_dir="$RUNNER_TEMP/xiavis-simulator-build"
 xcodebuild -quiet build \
