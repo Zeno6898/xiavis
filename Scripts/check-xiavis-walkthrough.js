@@ -499,3 +499,14 @@ test('预览中的品牌图、两套配色和状态图标尺寸与手机源码�
     assert.ok(web.includes('width:'+width+'px') && web.includes('height:'+height+'px') &&
               web.includes('border-radius:'+radius+'px'));
 });
+
+
+test('更多中的控机入口只打开独立 App，返回今天，设置里区分在线和授权', () => {
+    click('case:4'); click('menu'); click('openCompanion');
+    shows('不传递聊天或录音'); click('menu'); click('settings'); click('agentInfo');
+    screenHas('中继与授权','回调地址'); click('back'); click('connectInfo');
+    screenHas('读屏、回环与配对','后台运行与断线恢复'); click('back');
+    click('dictationInfo'); screenHas('听写只填草稿'); click('back'); click('back');
+    click('voice'); click('voiceModelInfo'); screenHas('通话结束后','最近一问一答'); click('back');
+    shows('本机语音'); click('back');
+});

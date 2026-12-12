@@ -1,3 +1,4 @@
+import UIKit
 import Foundation
 import PiSwiftAI
 import PokiCore
@@ -66,6 +67,8 @@ struct ChatEntry: Identifiable, Equatable, Codable {
     var continuationChoices: [String]?
     var continuedTask: String?
     var countedScrollRequestID: UUID?
+    // Optional for previous saved conversations. A voice error must not offer a text-model retry.
+    var voiceTranscript: Bool?
     /// The item you selected on a result card; nil while it is the one Poki suggested.
     var chosen: String?
     init(_ kind: Kind) { id = UUID(); self.kind = kind }
@@ -304,6 +307,10 @@ final class ChatModel {
     private(set) var entries: [ChatEntry] = [] { didSet { persist() } }
     /// A local receipt is not a chat turn. It must not be persisted or sent to a later model.
     private(set) var localTodayReply: XiaTodayCommand.Reply?
+    // This is a local composer suggestion. It is never appended to a provider's context automatically.
+    private(set) var voiceQuote: String?
+    private(set) var voiceTodoTitle: String?
+    private(set) var isUnsentVoice = false
     /// The browser card that shows the live page: the one this conversation's latest browsing task added.
     private(set) var liveBrowser: UUID?
     private(set) var running = false
@@ -344,6 +351,7 @@ final class ChatModel {
     private var taskRequestID: UUID?
     private var client: ModelClient?
     private var carriedContextGrant: UInt64?
+    private var modelRevision = ModelKeys.saved
     private var restoredSession: SavedSession?
     /// Read against the switches as they stand when a prompt is built, so a toggle in an open session applies.
     /// The plan the model published with report_plan; the bubble shows its steps up to the current one.
@@ -397,7 +405,10 @@ final class ChatModel {
         app.addApprovalModeObserver { [weak self] in self?.approvalsChanged() }
         app.addStopAskingObserver { [weak self] in self?.approvalsStopped() }
         // A live voice conversation is part of this chat: what was said and done stays in its history.
-        if requester == nil { app.voice.onConversationEnded = { [weak self] lines, started in self?.appendVoice(lines, started: started) } }
+        if requester == nil {
+            app.voice.currentConversation = { [weak self] in self?.sessionID }
+            app.voice.onConversationEnded = { [weak self] lines, started in self?.appendVoice(lines, started: started) }
+        }
         if let scene = UserDefaults.standard.string(forKey: "pokiChat") { loadSample(scene); return }
         // The last in-app conversation comes back at launch, as in Messages.
         if store.isInitialReady {
@@ -466,15 +477,73 @@ final class ChatModel {
     /// Don’t Ask Again turned approvals off: one line in the chat, with the way back.
     private func approvalsStopped() {
         guard !isSample else { return }
-        add(.poki(AppLocalization.text(LocalizedStringResource("Approvals are off. Turn them back on in [Settings › Approvals](poki://approvals)."))))
+        add(.poki("控机授权由独立的控机 App 管理。外部智能体权限可在 xiavis 的「设置」中查看。"))
     }
 
     /// A live voice conversation that just ended, into this chat's history (and its saved session).
     func appendVoice(_ lines: [VoiceLine], started: Date) {
+        if !isUnsentVoice {
+            voiceQuote = Self.quoteLastExchange(lines)
+            voiceTodoTitle = Self.suggestedVoiceTodo(lines)
+        }
+        lastImages = []
         entries.append(contentsOf: SessionStore.entries(voice: lines, started: started))
     }
 
+    // Only the last owner utterance can become a suggestion. Tool output and model replies
+    // never issue a command. Keep writes on the same local save/duplicate path as the mic.
+    static func suggestedVoiceTodo(_ lines: [VoiceLine]) -> String? {
+        guard let text = lines.last(where: { $0.role == .you })?.text,
+              case .add(let title)? = XiaTodayCommand.voiceIntent(text) else { return nil }
+        return title
+    }
+
+    func saveSuggestedVoiceTodo(_ title: String) {
+        guard voiceTodoTitle == title, !isUnsentVoice, !isSample, kind == .poki, requester == nil,
+              !running, waitingQuestion == nil, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable else { return }
+        let answer = XiaTodayCommand.saveDraft(title)
+        dismissVoiceQuote()
+        localTodayReply = answer
+        if !answer.isError { Haptics.sent() }
+    }
+
+    static func quoteLastExchange(_ lines: [VoiceLine]) -> String? {
+        guard let index = lines.lastIndex(where: { $0.role == .you }) else { return nil }
+        let question = lines[index].text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty else { return nil }
+        let reply = lines.suffix(from: index).filter { $0.role == .poki }
+            .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }.joined(separator: " ")
+        func excerpt(_ value: String) -> String {
+            value.count > 1200 ? String(value.prefix(1200)) + "…" : value
+        }
+        var quote = "刚才的语音对话（仅供参考）\n我说「\(excerpt(question))」"
+        if !reply.isEmpty { quote += "\nxiavis 回答「\(excerpt(reply))」" }
+        return quote + "\n"
+    }
+
+    /// On a failed background call, offer the local transcript for review. In particular, do
+    /// not send the recording to another provider or execute a partially recognized reminder.
+    func offerUnsentVoice(_ text: String) -> Bool {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, kind == .poki, requester == nil, !isSample, !running,
+              waitingQuestion == nil, !isUnsentVoice else { return false }
+        clearLocalTodayReply()
+        voiceTodoTitle = nil
+        voiceQuote = words
+        isUnsentVoice = true
+        return true
+    }
+
+    func dismissVoiceQuote() {
+        voiceQuote = nil
+        voiceTodoTitle = nil
+        isUnsentVoice = false
+    }
+
     func newConversation() {
+        dismissVoiceQuote()
         clearLocalTodayReply()
         userChoseConversation = true
         stop()
@@ -482,6 +551,7 @@ final class ChatModel {
         loop = nil
         client = nil
         restoredSession = nil
+        lastImages = []
         pendingCountedScroll = nil
         calls = []
         planID = nil; noteID = nil; cardID = nil; modelPlan = nil
@@ -503,6 +573,7 @@ final class ChatModel {
     private var leavingRemoved = false
 
     private func applyRestoredSession(_ session: SavedSession) {
+        dismissVoiceQuote()
         clearLocalTodayReply()
         userChoseConversation = true
         loop = nil
@@ -512,6 +583,7 @@ final class ChatModel {
         sessionID = session.id
         calls = session.calls
         restoredSession = session
+        lastImages = []
         entries = session.entries.isEmpty ? greeting : session.entries
     }
 
@@ -553,6 +625,7 @@ final class ChatModel {
     func sendLocalToday(_ text: String) -> Bool {
         guard kind == .poki, requester == nil, !running, !isSample, waitingQuestion == nil,
               let reply = XiaTodayCommand.handle(text) else { return false }
+        if !isUnsentVoice { dismissVoiceQuote() }
         localTodayReply = reply
         Haptics.sent()
         return true
@@ -610,15 +683,19 @@ final class ChatModel {
 
     /// The last message again, after a problem (the Retry button under it).
     func retry() {
-        guard !running, let last = entries.last(where: { if case .you = $0.kind { return true }; return false }), case .you(let text, _) = last.kind else { return }
+        guard canRetry, let last = entries.last(where: { if case .you = $0.kind { return true }; return false }),
+              last.voiceTranscript != true, case .you(let text, _) = last.kind else { return }
         while let tail = entries.last, case .note(.problem) = tail.kind { entries.removeLast() }
         send(text, again: true, documents: last.textDocuments ?? [])
     }
 
     /// The conversation ended on a problem the owner can try again.
     var canRetry: Bool {
-        guard !running, let tail = entries.last, case .note(.problem) = tail.kind else { return false }
-        return entries.contains { if case .you = $0.kind { return true }; return false }
+        guard !running, let tail = entries.last, tail.voiceTranscript != true,
+              case .note(.problem) = tail.kind,
+              let request = entries.last(where: { if case .you = $0.kind { return true }; return false })
+        else { return false }
+        return request.voiceTranscript != true
     }
 
     /// What the model reads when the owner sent pictures without words.
@@ -628,7 +705,7 @@ final class ChatModel {
 
     /// Keep captions and file contents separate until the approval context is packed.
     var ownerContext: [ApprovalClassifier.ContextTurn] {
-        entries.suffix(30).compactMap { entry in
+        entries.suffix(30).filter { $0.voiceTranscript != true }.compactMap { entry in
             switch entry.kind {
             case .you(let text, _):
                 .init(text: "Owner: \(text)", documents: entry.textDocuments ?? [])
@@ -731,6 +808,7 @@ final class ChatModel {
 
     private func prepareSend(_ text: String, again: Bool, thumbnails: [Data], documents: [ChatTextDocument],
                              asking: Bool) -> PreparedSend? {
+        if !isUnsentVoice { dismissVoiceQuote() }
         expireAskingQuestions()
         let previousRequest = again ? entries.last(where: { if case .you = $0.kind { true } else { false } }) : nil
         var resumedTask = previousRequest?.countedScrollRequestID == nil ? previousRequest?.continuedTask : nil
@@ -798,7 +876,11 @@ final class ChatModel {
         let taskAsks = asks && asking
         self.taskAsks = taskAsks
         secretQuestionRefusals = 0
-        if let carriedContextGrant, carriedContextGrant != Harness.personalContextRevision {
+        // Keep visible history intact, but never reuse an authenticated client or tool output
+        // after the user changes credentials or revokes access to personal context.
+        let revision = ModelKeys.saved
+        if modelRevision != revision || (carriedContextGrant != nil && carriedContextGrant != Harness.personalContextRevision) {
+            modelRevision = revision
             loop = nil
             client = nil
             self.carriedContextGrant = nil
@@ -893,9 +975,14 @@ final class ChatModel {
         if let loop, loop.provider == provider, loop.model.id == model.id,
            loop.model.baseUrl == model.baseUrl, loop.model.provider == model.provider, loop.model.api == model.api,
            loop.model.reasoning == model.reasoning, loop.hasCurrentCustomBackups, loop.sessionID == sessionID { return loop }
+        let previous = loop.flatMap { old in
+            old.provider == provider && old.sessionID == sessionID && old.model.provider == model.provider
+                && old.model.api == model.api && old.model.baseUrl == model.baseUrl
+                && old.hasCurrentCustomBackups ? old : nil
+        }
         let next = PiLoop(provider: provider, model: model, sessionID: sessionID,
                           tools: Harness.toolSpecs(inSplitView: false, includeScreenHistory: false, includeAskUser: asks),
-                          carrying: loop?.messages ?? []) { [weak self] call in
+                          carrying: previous?.messages ?? []) { [weak self] call in
             guard let self else { return PokiCore.ToolAnswer(text: "The conversation ended.", jpeg: nil, isError: true) }
             return await self.perform(call)
         }

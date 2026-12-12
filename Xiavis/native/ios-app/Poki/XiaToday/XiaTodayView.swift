@@ -167,6 +167,7 @@ struct XiaTodayView: View {
     @State private var store = XiaTodayStore.shared
     @State private var lifecycle = XiaTodayLifecycle.shared
     @State private var travel = XiaTravelStore.shared
+    @State private var controlUnavailable = false
     @State private var expandedTrips = false
     @State private var adding = false
     @State private var selectedItem: XiaTodayItem?
@@ -384,6 +385,17 @@ struct XiaTodayView: View {
                     .accessibilityIdentifier("today.open.places")
                 Button("设置", systemImage: "gearshape", action: openSettings)
                     .accessibilityIdentifier("today.open.settings")
+                Divider()
+                Button("打开控机 App", systemImage: "arrow.up.forward.app") {
+                    // App-specific external handoff. The in-app URL handler also understands
+                    // legacy session links, so use the system here and pass no user content.
+                    guard let url = URL(string: "poki://chat") else { return }
+                    UIApplication.shared.open(url, options: [:]) { opened in
+                        if !opened { controlUnavailable = true }
+                    }
+                }
+                .accessibilityHint("切换至独立应用，不传入对话、待办或录音")
+                .accessibilityIdentifier("today.open.companion")
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))
@@ -393,6 +405,11 @@ struct XiaTodayView: View {
             }
             .accessibilityLabel("更多")
             .accessibilityIdentifier("today.more")
+            .alert("未能打开控机 App", isPresented: $controlUnavailable) {
+                Button("知道了", role: .cancel) {}
+            } message: {
+                Text("请确认原来的控机 App 已安装且可以打开。xiavis 的待办、语音和外部授权仍可单独使用。")
+            }
         }
     }
 

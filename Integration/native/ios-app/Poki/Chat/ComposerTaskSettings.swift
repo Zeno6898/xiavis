@@ -1,17 +1,7 @@
 import SwiftUI
 
-private extension VerticalAlignment {
-    private enum ApprovalTitleCenter: AlignmentID {
-        static func defaultValue(in dimensions: ViewDimensions) -> CGFloat {
-            dimensions[VerticalAlignment.center]
-        }
-    }
-
-    static let approvalTitleCenter = VerticalAlignment(ApprovalTitleCenter.self)
-}
-
-/// The model button under the message opens this sheet: the models of every account set up, grouped by
-/// account, then how Poki asks before it acts. It uses the same settings as Poki's profile and Settings.
+/// Only model selection is available here. The independent phone-control app
+/// manages its own approvals. Keep the existing initializer for upstream callers.
 struct ComposerTaskSettings: View {
     enum Kind: String, Identifiable {
         case model
@@ -38,7 +28,6 @@ struct ComposerTaskSettings: View {
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var contentHeight: CGFloat?
     @State private var modelVersion = ModelKeys.saved
     let kind: Kind
@@ -50,7 +39,6 @@ struct ComposerTaskSettings: View {
         NavigationStack {
             List {
                 modelOptions
-                approvalOptions
             }
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 ceil(geometry.contentSize.height + geometry.contentInsets.top)
@@ -73,53 +61,6 @@ struct ComposerTaskSettings: View {
         .onReceive(NotificationCenter.default.publisher(for: ModelKeys.changed)) { _ in
             modelVersion = ModelKeys.saved
         }
-    }
-
-    private var approvalOptions: some View {
-        Section {
-            ForEach(ApprovalClassifier.Mode.allCases) { mode in
-                let selected = model.approvalMode == mode
-                Button {
-                    model.approvalMode = mode
-                    dismiss()
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(alignment: .approvalTitleCenter, spacing: 12) {
-                            mode.composerIcon(size: approvalIconSize)
-                                .frame(minWidth: approvalIconSize + 2)
-                                .accessibilityHidden(true)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(verbatim: mode.title)
-                                    .alignmentGuide(.approvalTitleCenter) { $0[VerticalAlignment.center] }
-                                if !typeSize.isAccessibilitySize {
-                                    approvalDescription(for: mode)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            selectionMark(selected)
-                        }
-                        if typeSize.isAccessibilitySize {
-                            approvalDescription(for: mode)
-                        }
-                    }
-                    .contentShape(.rect)
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selected ? .isSelected : [])
-                .accessibilityIdentifier("composer.approval.\(mode.rawValue)")
-            }
-        } header: {
-            Text("Approvals")
-        } footer: {
-            Text(ApprovalCopy.alwaysConfirm)
-        }
-        .sensoryFeedback(.selection, trigger: model.approvalMode)
-    }
-
-    private func approvalDescription(for mode: ApprovalClassifier.Mode) -> some View {
-        Text(mode.composerDescription)
-            .font(.subheadline)
-            .foregroundStyle(.secondary)
     }
 
     @ViewBuilder private var modelOptions: some View {
@@ -150,7 +91,7 @@ struct ComposerTaskSettings: View {
             .accessibilityIdentifier("composer.model.setup")
         } footer: {
             if providers.isEmpty, previewSelection == nil {
-                Text("Poki needs a model account before it can reply.")
+                Text("配置模型后可在线对话。本机查询和记待办无需账号。")
             }
         }
     }
@@ -232,14 +173,6 @@ extension ApprovalClassifier.Mode {
             Image(systemName: "exclamationmark.shield")
                 .font(.system(size: size, weight: .medium))
                 .foregroundStyle(Tint.red)
-        }
-    }
-
-    fileprivate var composerDescription: LocalizedStringKey {
-        switch self {
-        case .reply: "Poki asks in the chat and proceeds after you reply."
-        case .confirm: "Tap Allow or Don’t Allow in the Live Activity, a notification, or Poki."
-        case .off: "Optional steps run automatically without asking."
         }
     }
 }

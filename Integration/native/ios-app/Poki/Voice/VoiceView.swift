@@ -1,5 +1,7 @@
 import AVFoundation
+import Combine
 import SwiftUI
+import UIKit
 
 /// Settings for xiavis voice and dictation.
 struct VoiceView: View {
@@ -8,13 +10,27 @@ struct VoiceView: View {
     var close: (() -> Void)?
     /// Pushed in the Poki tab: no navigation stack or Done of its own.
     var embedded = false
-    @State private var micDenied = false
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
+    @State private var micDenied = AVAudioApplication.shared.recordPermission == .denied
+    @State private var serviceName: String?
     @AppStorage(FieldDictation.buttonKey) private var dictationButton = FieldDictation.buttonShown
 
     private var voice: VoiceModel { app.voice }
 
     var body: some View {
-        if embedded { form } else { NavigationStack { form.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { if let close { close() } else { dismiss() } } } } } }
+        Group {
+            if embedded { form } else { NavigationStack { form.toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { if let close { close() } else { dismiss() } } } } } }
+        }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .active {
+                micDenied = AVAudioApplication.shared.recordPermission == .denied
+                serviceName = voice.liveServiceName
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ModelKeys.changed).receive(on: RunLoop.main)) { _ in
+            serviceName = voice.liveServiceName
+        }
     }
 
     private var form: some View {
@@ -22,35 +38,37 @@ struct VoiceView: View {
         return Form {
                 // The home microphone works independently of a configured live model.
                 Section {
-                    LabeledContent {
-                        if voice.usesChatGPTSubscription {
-                            Text(CodexAccount.accessToken == nil ? AppLocalization.text("Sign In Again") : "ChatGPT")
-                                .foregroundStyle(Color.secondary)
-                        } else {
-                            Text(voice.canTalkLive ? (VoiceDirect.account == .openai ? AppLocalization.text(LocalizedStringResource("OpenAI key")) : VoiceDirect.account?.name ?? AppLocalization.text(LocalizedStringResource("Realtime"))) : AppLocalization.text(LocalizedStringResource("Not Available")))
-                                .foregroundStyle(voice.canTalkLive ? Color.secondary : Color.orange)
-                        }
+                    NavigationLink {
+                        ModelSettingsView()
                     } label: {
-                        SettingsLabel("Live Voice", systemImage: "waveform")
+                        LabeledContent {
+                            Text(verbatim: serviceName ?? "设置模型").foregroundStyle(.secondary)
+                        } label: {
+                            SettingsLabel("实时对话", systemImage: "waveform")
+                        }
                     }
+                    .accessibilityIdentifier("voice.models")
                     // Dictation runs on this iPhone with every model; its microphone sits beside Send.
                     Toggle(isOn: $dictationButton) { SettingsLabel("Show Dictation Button in Message Field", systemImage: "mic") }
                         .accessibilityIdentifier("voice.dictationButton")
-                    Toggle(isOn: $voice.muted) { SettingsLabel("Mute xiavis voice", systemImage: "speaker.slash") }
+                    Toggle(isOn: $voice.muted) { SettingsLabel("静音播报", systemImage: "speaker.slash") }
+                    if micDenied, let settings = URL(string: UIApplication.openSettingsURLString) {
+                        Button("打开系统设置") { openURL(settings) }.accessibilityIdentifier("voice.openSettings")
+                    }
                 } footer: {
                     Group {
                         if micDenied { Text("请在系统设置中允许 xiavis 使用麦克风。").foregroundStyle(.orange) }
-                        else if voice.canTalkLive {
-                            Text("首页语音在本机记待办、查安排。实时对话使用已配置的模型。对话框里的麦克风只把语音转成草稿。")
+                        else if serviceName != nil {
+                            Text("点波形可在本机记待办、查安排，麦克风只填草稿。实时对话会发送语音给上面的服务，不能操作手机或记待办。")
                         } else {
-                            Text("首页语音在本机记待办、查安排，不需要账号。对话框里的麦克风用于听写，需要实时对话时再配置模型。")
+                            Text("点波形可在本机记待办、查安排，麦克风只填草稿。需要实时对话时再登录 ChatGPT 或配置实时语音模型。")
                         }
                     }
                     .settingsFooter()
                 }
                 ActionButtonSection()
             }
-            .navigationTitle(AppLocalization.text("Dictation & Mute"))
+            .navigationTitle("语音与听写")
             .navigationBarTitleDisplayMode(.inline)
     }
 

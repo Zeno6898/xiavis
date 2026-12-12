@@ -66,7 +66,7 @@ enum ApprovalNotice {
 final class XiavisNoticeEntry {
     static let shared = XiavisNoticeEntry()
 
-    enum Destination: Equatable { case travel(UUID), todo(UUID), connection }
+    enum Destination: Equatable { case travel(UUID), todo(UUID), connection, chat }
     private(set) var pending: Destination?
 
     func open(_ target: Destination) { pending = target }
@@ -87,13 +87,16 @@ final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, 
         let id = userInfo["approval"] as? String
         let travelPlan = (userInfo[XiaTodayLifecycle.travelPlanNotificationKey] as? String).flatMap(UUID.init(uuidString:))
         let task = XiaTodayLifecycle.reminderItemID(response.notification.request.identifier)
-        let connection = (userInfo["poki_link"] as? String) == "xiaminger://connection"
+        let link = userInfo["poki_link"] as? String
+        let connection = link == "xiaminger://connection"
+        let chat = link == "xiaminger://chat" || link == "poki://chat"
         let action = response.actionIdentifier
         DispatchQueue.main.async {
             if action == UNNotificationDefaultActionIdentifier {
                 if let travelPlan { XiavisNoticeEntry.shared.open(.travel(travelPlan)) }
                 else if let task { XiavisNoticeEntry.shared.open(.todo(task)) }
                 else if connection { XiavisNoticeEntry.shared.open(.connection) }
+                else if chat { XiavisNoticeEntry.shared.open(.chat) }
                 completionHandler()
                 return
             }
@@ -116,13 +119,12 @@ final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, 
     }
 }
 
-/// The notification for a sign-in from a client outside the relay's known list. A tap opens Poki,
-/// where the owner answers (Allow asks for Face ID or the passcode on the alert's own button).
+/// Only the in-app prompt displays client metadata. A notification tap grants nothing.
 enum ConnectionNotice {
     @MainActor static func post(_ ask: AppModel.ConnectionAsk) {
         let content = UNMutableNotificationContent()
-        content.title = AppLocalization.text(LocalizedStringResource("Allow \(ask.client) to connect?"))
-        content.body = AppLocalization.text(LocalizedStringResource("A client (\(ask.callback)) is signing in with \(ask.connector). Open Poki to allow or deny it."))
+        content.title = "xiavis · 新的连接请求"
+        content.body = "打开 xiavis 查看并决定是否允许。若非本人发起，请拒绝。"
         content.sound = .default
         content.interruptionLevel = .timeSensitive
         content.threadIdentifier = "connections"
@@ -130,7 +132,10 @@ enum ConnectionNotice {
     }
 
     @MainActor static func clear(_ ask: AppModel.ConnectionAsk) {
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ["connection-\(ask.id)"])
+        let ids = ["connection-\(ask.id)"]
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
     }
 }
 

@@ -871,6 +871,7 @@ function voiceSheet(){
   '<div class="sim'+(voice.demo?' reveal':'')+'"><small>语音模拟 · 不会打开麦克风</small><p>选择一句话，模拟识别结果。</p>'+
   box([...localExamples,1,2,0,4,3].map(i=>row('say:'+i,esc(samples[i]))).join(''))+
   btn('voiceDenied','模拟未授权','wide')+'</div>';
+ s+=box(row('voiceModelInfo','设置实时对话','模型账号'))+note('本机记待办、查安排不需要账号。实时语音会连接你选择的模型服务。');
  draw('本机语音',s+'</div>');
  $('nav').innerHTML='<div class="side"></div><h2>本机语音</h2><div class="side">'+btn('back','关闭')+'</div>';
  if(voice.draft)draftActions()
@@ -944,9 +945,12 @@ function render(keep=false){
   draw('时间重叠',nearby?head('今天 · '+nearby[0].when.replace('今天 ',''))+box(nearby.map(followRow).join(''))+
    note('点击事项核对来源。只有收到明确的改期记录才会更新安排。'):note('已没有重叠的安排。'));break
  }
- case 'menu':draw('更多',box(row('sense','感知')+row('demo','记忆')+row('places','地点')+row('settings','设置')));break;
- case 'connectInfo':draw('本地连接',box('<h4>等待本地连接</h4><p>手机会显示当前配对和连接状态，按提示完成设备配对后，才可读取已选 App 的页面。</p>','pad')+note('离线预览不会连接或更改你的手机。'));break;
- case 'settings':draw('设置',head('连接和权限')+box(row('connectInfo','本地连接')+row('demo','外部智能体')+row('apps','选择 App','已选 '+sel.size+' 个')+row('apps','读屏设置')));break;
+ case 'menu':draw('更多',box(row('sense','感知')+row('demo','记忆')+row('places','地点')+row('settings','设置'))+box(row('openCompanion','打开控机 App','↗')));break;
+ case 'connectInfo':draw('本地连接',box('<h4>等待本地连接</h4><p>手机会显示当前配对和连接状态，按提示完成设备配对后，才可读取已选 App 的页面。</p>','pad')+box('<h4>读屏、回环与配对</h4><p>三项状态分别显示。看已保存的原文，进入今天的本地摘要。</p>','pad')+box('<h4>后台运行与断线恢复</h4><p>可选。普通读屏不要求创建快捷指令。</p>','pad')+note('离线预览不会连接或更改你的手机。'));break;
+ case 'settings':draw('设置',head('连接和权限')+box(row('connectInfo','本地连接')+row('agentInfo','外部智能体')+row('apps','选择 App','已选 '+sel.size+' 个')+row('apps','读屏设置'))+head('本机助手')+box(row('voiceModelInfo','模型')+row('dictationInfo','语音与听写')));break;
+ case 'agentInfo':draw('外部智能体',box('<h4>中继与授权</h4><p>中继在线表示手机已接入中继。已授权地址的数量不能说明智能体是否在线。</p>','pad')+box('<h4>新的连接请求</h4><p>核对应用和回调地址，仅允许自己刚刚发起的连接。连接后仍需分别授权摘要、原文和待办读写。</p>','pad')+note('本页为离线说明，不会发起授权。'));break;
+ case 'voiceModelInfo':draw('实时对话',box('<h4>选择模型</h4><p>在 xiavis 内登录并选用 ChatGPT，或配置支持实时语音的服务。实时语音与外部中继分开。</p>','pad')+box('<h4>通话结束后</h4><p>最近一问一答可引用到文字草稿。最后一句有明确安排时，可点「记为待办」。</p>','pad')+note('离线预览不会登录账号或发送声音。'));break;
+ case 'dictationInfo':draw('语音与听写',box('<h4>输入框旁的麦克风</h4><p>听写只填草稿，检查文字后再发送。通过「今天 → 语音」可在本机直接记待办、查安排。</p>','pad'));break;
  case 'sense':draw('感知',box(row('apps','选择 App',state.enabled?'已开启':'已暂停')+row('summary','本地摘要')+row('zalo','微信与 Zalo'))+note('预览中不可连接 iPhone。'));break;
  case 'apps':choose();break;
  case 'batch':case 'check':batchScreen(page()==='check');break;
@@ -1014,6 +1018,7 @@ function click(code){
   return adjustFollow(v,ended(task)?(state.reopen[v]||task.previous||task.history[0].status):'finished')
  }
  case 'restore':if(prev==='auto')delete state.corrections[v];else state.corrections[v]=prev;break;
+ case 'openCompanion':back();return toast('手机上会打开独立控机 App，不传递聊天或录音。');
  case 'demo':return toast('离线预览未连接此服务。');
  case 'home':path=['today'];return render();
  case 'bundle':case 'quick':case 'travelApps':{

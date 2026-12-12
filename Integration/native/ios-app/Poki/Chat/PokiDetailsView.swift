@@ -67,7 +67,7 @@ struct PokiDetailsView: View {
                     // Services the chat's model reaches directly (remote MCP servers), each with its accounts.
                     // Named for what is on it: the dictation button and Poki's voice. Live voice starts in the chat.
                     NavigationLink(value: DetailsRoute.voice) {
-                        SettingsRow(title: "Dictation & Mute", symbol: "mic")
+                        SettingsRow(title: "语音与听写", symbol: "mic")
                     }
                     .accessibilityIdentifier("details.voice")
                 } header: {
@@ -220,17 +220,15 @@ struct PokiDetailsView: View {
     }
 
     private var connectionValue: String {
-        if !model.loopback.isWorking { return "未连接" }
-        if model.pairingTrouble != nil { return "需要重新配对" }
-        return model.pairingPath == nil ? "待配对" : "已连接"
+        XiaConnectionStatus.current(model).summary(
+            reading: capture.enabled && capture.hasScreenSelection ? capture.nativeReadState : nil,
+            held: capture.held
+        )
     }
 
     private var agentsValue: String {
-        if isSample { return AppLocalization.text(LocalizedStringResource("\(2) Connected")) }
-        if model.relayAddress == nil || !model.relayEnabled { return AppLocalization.text(LocalizedStringResource("Off")) }
-        if model.relayStatus.isOffline { return Health.relay(model).word }
-        let count = model.identity.secrets.count
-        return count == 0 ? AppLocalization.text(LocalizedStringResource("None yet")) : AppLocalization.text(LocalizedStringResource("\(count) Connected"))
+        XiaConnectionStatus.relay(configured: model.relayAddress != nil, enabled: model.relayEnabled,
+                                  status: model.relayStatus)
     }
 
     private var archivedValue: String? {
@@ -638,54 +636,158 @@ struct PressedDimStyle: ButtonStyle {
 
 // MARK: Setup
 
-/// Setup (Connection before Nov 21 2026): whether Poki may act on this iPhone, then the setup list the
-/// guide's last page shows (the iPhone's steps in one card, the shortcut, Models, Features, Agents)
-/// with Guide Me, and the Live Activity's Ready.
+/// A saved pairing, a working loopback and an active screen reader are independent observations.
+@MainActor
+struct XiaConnectionStatus {
+    let loopback: LoopbackMonitor.State
+    let saved: Bool
+    let rejected: Bool
+    let silent: Bool
+    let verified: Bool
+
+    static func current(_ model: AppModel) -> Self {
+        Self(loopback: model.loopback.state, saved: model.pairingPath != nil,
+             rejected: model.pairingTrouble != nil, silent: model.servicesSilent,
+             verified: model.pairingVerifiedAt != nil)
+    }
+
+    static func relay(configured: Bool, enabled: Bool, status: RelayStatus) -> String {
+        guard configured else { return "未设置中继" }
+        guard enabled else { return "中继已关闭" }
+        switch status {
+        case .off: return "中继未连接"
+        case .connecting: return "中继连接中"
+        case .offline: return "中继离线"
+        case .ready: return "中继在线"
+        }
+    }
+
+    var loopbackText: String {
+        switch loopback {
+        case .checking: return "检测中"
+        case .working: return "已连接"
+        case .noAnswer: return "未响应"
+        case .off: return "未连接"
+        }
+    }
+
+    var pairingText: String {
+        if rejected { return "需要重新配对" }
+        if !saved { return "未配对" }
+        if loopback.isWorking && silent { return "配对服务未响应" }
+        if !loopback.isWorking { return "已保存" }
+        return verified ? "已验证过" : "待验证"
+    }
+
+    func pairingReport(since started: Date, acceptedAt: Date?) -> String {
+        guard loopback.isWorking else { return "检测中回环已断开。" }
+        if rejected { return "这台 iPhone 已拒绝配对，请重新配对。" }
+        if !saved { return "请先配对这台 iPhone。" }
+        if silent { return "本次回环检测通过，配对服务未响应。" }
+        // verifyPairing can return true for an inconclusive transport failure.
+        // Only a new acceptance timestamp verifies this particular attempt.
+        guard let acceptedAt, acceptedAt >= started else { return "本次回环检测通过，配对未能验证。" }
+        return "本次回环和配对检测通过。"
+    }
+
+    func summary(reading: HistoryCapture.NativeReadState?, held: HistoryCapture.Status?) -> String {
+        if let reading {
+            switch held {
+            case .locked?: return "等待解锁"
+            case .task?: return "读屏暂缓"
+            case .notPaired?: return "待配对"
+            case nil:
+                if reading == .connected { return "读屏已连接" }
+                if reading == .findingForeground { return "识别前台 App" }
+            default: break
+            }
+        }
+        if rejected || !saved { return pairingText }
+        if !loopback.isWorking { return "回环" + loopbackText }
+        if silent { return pairingText }
+        if reading != nil { return "读屏等待连接" }
+        return verified ? "回环已连接" : "配对待验证"
+    }
+}
+
 struct SetupSettingsPage: View {
     @Environment(AppModel.self) private var model
-    @Environment(ChatModel.self) private var chat
+    @ObservedObject private var capture = HistoryCapture.shared
     @Binding var path: NavigationPath
+    @State private var checkStarted: Date?
+    @State private var report: String?
 
     var body: some View {
+        let status = XiaConnectionStatus.current(model)
         List {
             Section {
+                SettingsRow(title: "页面感知", symbol: "viewfinder", value: XiaCaptureStatus.text(capture))
+                    .accessibilityIdentifier("connection.screenReading")
                 NavigationLink(value: SetupStep.loopback) {
                     SettingsRow(title: "回环连接", symbol: "point.3.connected.trianglepath.dotted",
-                                value: model.loopback.isWorking ? "已连接" : "待连接")
+                                value: status.loopbackText)
                 }
                 .accessibilityIdentifier("connection.loopback")
                 NavigationLink(value: SetupStep.pairing) {
-                    SettingsRow(title: "配对这台 iPhone", symbol: "link", value: pairingStatus)
+                    SettingsRow(title: "配对这台 iPhone", symbol: "link", value: status.pairingText)
                 }
                 .accessibilityIdentifier("connection.pairing")
                 NavigationLink(value: SetupStep.developerMode) {
                     SettingsRow(title: "开发者模式", symbol: "hammer")
                 }
-                Button("重新检测", systemImage: "arrow.clockwise") {
-                    model.loopback.check()
-                    Task { _ = await model.verifyPairing(force: true) }
+                Button {
+                    report = nil
+                    checkStarted = Date()
+                } label: {
+                    if checkStarted == nil { Label("重新检测", systemImage: "arrow.clockwise") }
+                    else { HStack { ProgressView(); Text("正在检测回环和配对") } }
+                }
+                .disabled(checkStarted != nil)
+                .accessibilityIdentifier("connection.recheck")
+                if let report {
+                    Text(verbatim: report).font(.footnote).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("connection.checkResult")
                 }
             } footer: {
-                Text("读页面和读取 App 名单时需要回环与配对。可以复用已有代理提供的本机回环。")
+                Text("刷新 App 名单需要回环和有效配对。已有的读屏连接可能仍在工作，实际保存内容请看「今天 → 本地摘要」。")
             }
             Section {
+                NavigationLink(value: SetupStep.background) {
+                    SettingsRow(title: "后台运行", symbol: "moon", value: "可选")
+                }
+                .accessibilityIdentifier("connection.background")
                 NavigationLink {
                     LoopbackShortcutPage().settingsPage()
                 } label: {
-                    SettingsRow(title: "断线恢复", symbol: "arrow.clockwise")
+                    SettingsRow(title: "断线恢复", symbol: "arrow.clockwise", value: "可选")
                 }
+                .accessibilityIdentifier("connection.recovery")
             } footer: {
-                Text("这里可选配重连快捷指令和 Wi-Fi 切换触发。")
+                Text("正常读屏无需创建快捷指令。离开 Wi-Fi 后经常断线时，再按需设置自动重连。")
             }
         }
         .navigationTitle("本地连接")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { model.loopback.resume(); model.diskImage.notice() }
-    }
-
-    private var pairingStatus: String {
-        if model.pairingTrouble != nil { return "需要重新配对" }
-        return model.pairingPath == nil ? "未配对" : "已保存"
+        .task(id: checkStarted) {
+            guard let started = checkStarted else { return }
+            defer { checkStarted = nil }
+            let working = await model.loopbackRecovery.checkFreshConnection(within: .seconds(8))
+            guard !Task.isCancelled else { return }
+            guard working, model.loopback.isWorking else {
+                report = "本次未确认回环可用，未验证配对。"
+                return
+            }
+            guard model.pairingPath != nil else {
+                report = "本次回环检测通过，请先配对这台 iPhone。"
+                return
+            }
+            if (model.pairingVerifiedAt ?? .distantPast) < started {
+                _ = await model.verifyPairing(force: true)
+            }
+            guard !Task.isCancelled else { return }
+            report = XiaConnectionStatus.current(model).pairingReport(since: started, acceptedAt: model.pairingVerifiedAt)
+        }
     }
 }
 
@@ -1177,7 +1279,11 @@ struct AgentsAndRelayView: View {
     @AppStorage(XiaRemoteTodos.readPermissionKey, store: PokiStorage.live.defaults) private var allowTodoReading = false
     @AppStorage(XiaRemoteTodos.permissionKey, store: PokiStorage.live.defaults) private var allowTodoCreation = false
 
-    private var relayLine: String { Health.relaySummary(model) }
+    private var relayLine: String {
+        if model.activeRelay != nil, model.relayStatus.isOffline { return Health.relaySummary(model) }
+        return XiaConnectionStatus.relay(configured: model.relayAddress != nil, enabled: model.relayEnabled,
+                                          status: model.relayStatus)
+    }
 
     var body: some View {
         List {
@@ -1206,18 +1312,18 @@ struct AgentsAndRelayView: View {
             // No "MCP Relay" header: the switch under it already says it (the owner, Nov 20 2026).
             } footer: {
                 Group {
-                    Text("手机在线时，专用中继将 MCP 请求转发到这台 iPhone。")
+                    Text("中继仅用于外部智能体。新连接需要在这台 iPhone 上点「允许」。本机语音和实时对话都不需要中继。")
                 }
                 .settingsFooter()
             }
 
             Section {
-                Toggle("允许已连接的外部智能体 读取今日待办", isOn: $allowTodoReading)
-                Toggle("允许已连接的外部智能体 新增待办", isOn: $allowTodoCreation)
+                Toggle("允许外部智能体读取今日待办", isOn: $allowTodoReading)
+                Toggle("允许外部智能体新增待办", isOn: $allowTodoCreation)
             } header: {
                 SettingsHeader("待办权限")
             } footer: {
-                Text("两项权限默认关闭。感知摘要和原文权限在感知里按 App 设置。")
+                Text("两项权限默认关闭。开启后适用于所有已授权地址。摘要和原文权限在「选择 App」中分别设置。")
                     .settingsFooter()
             }
 
@@ -1249,14 +1355,16 @@ struct AgentsAndRelayView: View {
                 .disabled(model.relayAddress == nil)
             } header: {
                 Group {
-                    SettingsHeader("Agents")
+                    SettingsHeader("已授权的 MCP 地址")
                 }
                 .settingsHeader()
             } footer: {
                 Group {
-                    Text(model.relayAddress == nil
-                         ? "Set your relay first. Each agent gets its own MCP address on it."
-                         : "Add each agent as a remote MCP server in Claude, Codex or any MCP client.")
+                    if model.relayAddress == nil {
+                        Text("先设置专用中继，再为每个智能体生成独立的 MCP 地址。")
+                    } else {
+                        Text("已授权 \(model.identity.secrets.count) 个地址。中继在线表示手机已接入中继。左滑地址可撤销授权。")
+                    }
                 }
                 .settingsFooter()
             }
@@ -1280,7 +1388,7 @@ extension SetupStep {
         case .loopback: "Local Connection"
         case .pairing: "Pair This iPhone"
         case .automation: "UI Automation"
-        case .background: "Stay On in Background"
+        case .background: "后台运行"
         case .runner: "Poki Runner"
         }
     }

@@ -17,7 +17,7 @@ struct TalkHereIntent: AudioRecordingIntent, LiveActivityIntent, ForegroundConti
     @MainActor
     func perform() async throws -> some IntentResult {
         guard let app = AskPoki.app, let chat = AskPoki.chat else {
-            return try await openPoki(LocalizedStringResource("Poki wasn’t ready. Try again in a moment.", table: "Entry"))
+            return try await openPoki(LocalizedStringResource("xiavis 还在启动，请稍后再试。", table: "Entry"))
         }
         if app.voice.finishOpeningDictation() { return .result() }
         if app.voice.isOn {
@@ -31,7 +31,7 @@ struct TalkHereIntent: AudioRecordingIntent, LiveActivityIntent, ForegroundConti
         let outcome = await app.talkHere(presentSpeechPermission: presentSpeechPermission)
         switch outcome {
         case .liveActivityUnavailable:
-            return try await openPoki(LocalizedStringResource("Poki couldn’t show the talk on the Lock Screen, so it opens to talk.", table: "Entry"))
+            return try await openPoki(LocalizedStringResource("无法在锁屏显示实时语音，正在打开 xiavis。", table: "Entry"))
         case .microphoneUnavailable:
             return try await handleBackgroundMicrophoneUnavailable()
         case .lost(let why):
@@ -43,8 +43,8 @@ struct TalkHereIntent: AudioRecordingIntent, LiveActivityIntent, ForegroundConti
 
     @MainActor
     private func handleBackgroundMicrophoneUnavailable() async throws -> IntentResultContainer<Never, Never, Never, Never> {
-        let openWords = LocalizedStringResource("Poki couldn’t capture the microphone in the background, so it opens to talk.", table: "Entry")
-        let errorWords = LocalizedStringResource("Poki couldn’t capture the microphone in the background. Open Poki to talk.", table: "Entry")
+        let openWords = LocalizedStringResource("后台无法使用麦克风，正在打开 xiavis。", table: "Entry")
+        let errorWords = LocalizedStringResource("后台无法使用麦克风，请打开 xiavis 继续。", table: "Entry")
         if #available(iOS 26.0, *), systemContext.currentMode.canContinueInForeground {
             do {
                 return try await openPoki(openWords)
@@ -59,7 +59,7 @@ struct TalkHereIntent: AudioRecordingIntent, LiveActivityIntent, ForegroundConti
     @MainActor
     private func presentSpeechPermission(_ request: @MainActor () async -> Bool) async -> Bool {
         if UIApplication.shared.applicationState == .active { return await request() }
-        let dialog = IntentDialog(LocalizedStringResource("Open Poki to allow on-device speech recognition for when voice can’t connect.", table: "Entry"))
+        let dialog = IntentDialog(LocalizedStringResource("打开 xiavis 允许本机听写。连接失败时可保留语音草稿。", table: "Entry"))
         do {
             if #available(iOS 26.0, *) {
                 let mode = systemContext.currentMode
@@ -78,10 +78,10 @@ struct TalkHereIntent: AudioRecordingIntent, LiveActivityIntent, ForegroundConti
     /// Why the talk has to start in Poki instead, in the words the shortcut shows; nil when it can start here.
     @MainActor
     private static func whyPokiOpens(_ app: AppModel, _ chat: ChatModel) -> LocalizedStringResource? {
-        if FirstRun.isDue() || app.pairingUnderWay { return LocalizedStringResource("Finish setting up Poki first.", table: "Entry") }
-        if !app.voice.canTalkLive { return LocalizedStringResource("Set up Poki’s voice first.", table: "Entry") }
-        if chat.running || ChatModel.delegatedBusy != nil { return LocalizedStringResource("Poki is doing a task. Here it is.", table: "Entry") }
-        if AVAudioApplication.shared.recordPermission != .granted { return LocalizedStringResource("Allow Poki to use the microphone first.", table: "Entry") }
+        if app.pairingUnderWay { return LocalizedStringResource("请先完成当前的手机配对。", table: "Entry") }
+        if !app.voice.canTalkLive { return LocalizedStringResource("正在打开本机语音，可直接记待办或设置实时对话。", table: "Entry") }
+        if chat.running || ChatModel.delegatedBusy != nil { return LocalizedStringResource("xiavis 正在处理上一条消息。", table: "Entry") }
+        if AVAudioApplication.shared.recordPermission != .granted { return LocalizedStringResource("请允许 xiavis 使用麦克风。", table: "Entry") }
         return nil
     }
 

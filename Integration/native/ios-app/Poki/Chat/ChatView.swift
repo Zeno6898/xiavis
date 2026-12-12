@@ -181,6 +181,46 @@ struct ChatView: View {
                 clearLocalResult()
                 writing = true
             }, dismissLocal: clearLocalResult)
+        } else if !busy, !voice.isOn, !adding, chat.waitingQuestion == nil,
+                  chat.voiceQuote != nil, chat.isUnsentVoice || draft.wrappedValue.isEmpty {
+            if let title = chat.voiceTodoTitle {
+                Button {
+                    failedLocalDraft = "添加待办：" + title
+                    chat.saveSuggestedVoiceTodo(title)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "plus.circle.fill")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("记为待办").font(.subheadline.weight(.semibold))
+                            Text(verbatim: title).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("chat.voice.todo")
+            }
+            HStack(spacing: 8) {
+                Button(chat.isUnsentVoice ? "使用语音草稿" : "引用上轮语音", systemImage: "quote.bubble") {
+                    guard let quote = chat.voiceQuote, chat.isUnsentVoice || draft.wrappedValue.isEmpty else { return }
+                    draftRevision += 1
+                    if !draft.wrappedValue.isEmpty { draft.wrappedValue += "\n" }
+                    draft.wrappedValue += quote
+                    chat.dismissVoiceQuote()
+                    chat.setDraftActivity(true)
+                    writing = true
+                }
+                .accessibilityIdentifier("chat.voice.quote")
+                Text("仅填入草稿").foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button("收起语音引用", systemImage: "xmark", action: chat.dismissVoiceQuote)
+                    .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier("chat.voice.dismissQuote")
+            }
+            .font(.subheadline)
+            .buttonStyle(.plain)
         }
     }
 
@@ -242,6 +282,7 @@ struct ChatView: View {
                 ChatTopBar(status: status, home: home, busy: busy, openThreads: openThreads,
                            newConversation: {
                                clearLocalResult()
+                               chat.dismissVoiceQuote()
                                if home { restarts += 1 } else { chat.newConversation() }
                            },
                            openDetails: tapPoki, openModel: openModel, openCustomization: openCustomization)
@@ -1655,27 +1696,35 @@ struct ComposerInputView: View {
 
     /// Talk with Poki with no voice key (or Live Voice off): what it is missing, and where to add it.
     private func postVoiceKeyNotice() {
-        let off = ModelKeys.hasKey(.openai) && VoiceDirect.account == nil
+        let off = ModelKeys.hasKey(.openai, storage: model.storage) && VoiceDirect.account(in: model.storage) == nil
         notices.post(Notice(id: Self.voiceKeyNotice, style: .warning,
-                            title: AppLocalization.text(off ? LocalizedStringResource("Live Voice Is Off") : LocalizedStringResource("No Voice Key Set Up")),
-                            message: AppLocalization.text(off ? LocalizedStringResource("Turn it on in Settings. Dictate works without it.")
-                                                              : LocalizedStringResource("Talk needs an OpenAI key. Dictate works without one.")),
-                            actionTitle: AppLocalization.text(off ? LocalizedStringResource("Open Settings") : LocalizedStringResource("Add Key"))),
-                     action: { needsKey = false; openVoiceKey() }, onDismiss: { needsKey = false })
+                            title: off ? "实时语音已关闭" : "尚未设置实时语音",
+                            message: "可以登录并选用 ChatGPT，或配置支持实时语音的模型。本机语音无需账号。",
+                            actionTitle: "设置模型"),
+                     action: { needsKey = false; openModel() }, onDismiss: { needsKey = false })
     }
 
     /// A talk that broke: it ends at once (the field comes back), and why it broke, with Try Again,
     /// waits in the notice slot.
     private func showVoiceFailure(_ state: TalkState) {
-        notices.post(Notice(id: Self.voiceFailedNotice, style: .error, title: state.word, message: state.reason,
-                            actionTitle: AppLocalization.text(LocalizedStringResource("Try Again"))),
-                     action: { openVoice() })
+        // Capture the remedy before dismissProblem clears the failure and its sign-in flag.
+        Self.postVoiceFailure(state, needsSignIn: voice.needsChatGPTSignIn, notices: notices,
+                              signIn: openChatGPTSignIn, retry: openVoice)
         voice.dismissProblem()
         #if DEBUG && targetEnvironment(simulator)
         voice.staged = nil
         #endif
     }
     /// Something to send: words, or pictures on their own.
+    static func postVoiceFailure(_ state: TalkState, needsSignIn: Bool, notices: NoticeQueue,
+                                 signIn: @escaping () -> Void, retry: @escaping () -> Void) {
+        notices.post(Notice(id: Self.voiceFailedNotice, style: .error,
+                            title: needsSignIn ? "请重新登录 ChatGPT" : state.word,
+                            message: needsSignIn ? "登录成功后将重新连接实时语音。" : state.reason,
+                            actionTitle: needsSignIn ? "重新登录" : AppLocalization.text(LocalizedStringResource("Try Again"))),
+                     action: needsSignIn ? signIn : retry)
+    }
+
     private var canSend: Bool { hasText || !attachments.isEmpty }
 
     var body: some View {
@@ -1778,7 +1827,17 @@ struct ComposerInputView: View {
         .animation(reduceMotion ? nil : .snappy(duration: 0.26), value: adding)
         .animation(TalkMotion.enter, value: talking)
         .animation(TalkMotion.enter, value: needsKey)
-        .onChange(of: voice.isOn, initial: true) { _, on in talkStarted = on ? Date() : nil }
+        .onChange(of: voice.isOn, initial: true) { _, on in
+            talkStarted = on ? Date() : nil
+            if on, !isSettingsPreview {
+                dictation.stop(model)
+                notices.clear(Self.voiceFailedNotice)
+            }
+        }
+        .onChange(of: composerPhase) { _, phase in
+            if phase == .background, !isSettingsPreview { dictation.stop(model) }
+        }
+        .onChange(of: draftRevision.wrappedValue) { _, _ in dictation.stop(model) }
         // Talk with Poki with no voice key, from the field's button, a link or Poki's profile: what it is
         // missing. The keyboard goes down: the field it belongs to is not on screen.
         .onChange(of: voice.keyAsked, initial: true) { _, asked in
@@ -1805,8 +1864,8 @@ struct ComposerInputView: View {
         .onChange(of: needsKey) { _, needs in
             if needs { postVoiceKeyNotice() } else { notices.clear(Self.voiceKeyNotice) }
         }
-        .onChange(of: voice.talkState) { _, state in
-            guard case .failed = state, let state else { return }
+        .onChange(of: voice.talkState, initial: true) { _, state in
+            guard !isSettingsPreview, case .failed = state, let state else { return }
             showVoiceFailure(state)
         }
         .onChange(of: problem) { _, problem in
@@ -1886,6 +1945,9 @@ struct ComposerInputView: View {
             Button("Cancel", role: .cancel) {}
         }
         .onChange(of: conversationID) {
+            dictation.stop(model)
+            photoAssets = [:]
+            adding = false
             sent = nil
             sharingAttachments = false
             resumeEditing = false
@@ -1894,6 +1956,7 @@ struct ComposerInputView: View {
             problem = nil
         }
         .onChange(of: restarts) {
+            dictation.stop(model)
             sent = nil
             sharingAttachments = false
             resumeEditing = false
@@ -2015,7 +2078,7 @@ struct ComposerInputView: View {
     private var microphone: some View {
         Button {
             guard !isSettingsPreview else { previewTaps += 1; return }
-            dictation.start(model, after: input)
+            dictation.start(model, after: input, onFinal: { input = $0 })
         } label: {
             Image(systemName: "mic")
                 .font(.allo(.body, .medium)).foregroundStyle(Color(.label))
@@ -2394,7 +2457,8 @@ final class FieldDictation {
     private var starting = false
     private var generation = UUID()
 
-    func start(_ model: AppModel, after current: String, allowed: @escaping @MainActor () async -> Bool = { await Dictation.allowed() }) {
+    func start(_ model: AppModel, after current: String, onFinal: @escaping (String) -> Void = { _ in },
+               allowed: @escaping @MainActor () async -> Bool = { await Dictation.allowed() }) {
         guard !on, !starting else { return }
         starting = true
         let currentGeneration = UUID()
@@ -2411,21 +2475,26 @@ final class FieldDictation {
                 problem = AppLocalization.text(LocalizedStringResource("Allow xiavis to use the microphone and speech recognition in Settings."))
                 return
             }
-            guard starting else { return }
             starting = false
+            guard !model.voice.isOn, UIApplication.shared.applicationState != .background else { return }
             let engine = Dictation()
             engine.onHeard = { [weak self] heard in
                 guard let self, self.generation == currentGeneration, self.on else { return }
                 self.text = heard
             }
+            engine.onRecognitionEnded = { [weak self, weak model] final in
+                guard let self, let model, self.generation == currentGeneration, self.on else { return }
+                if let final, !final.isEmpty { onFinal(self.base + final) }
+                self.stop(model)
+            }
             model.background.pauseAudio()
             do {
-                try engine.listen()
+                try engine.listenOnDevice()
                 self.engine = engine
                 on = true
             } catch {
                 model.background.resumeAudio()
-                problem = error.localizedDescription
+                problem = "本机听写暂时不可用，可以直接打字。"
             }
         }
     }
@@ -2441,6 +2510,8 @@ final class FieldDictation {
         guard on, let engine else { return }
         on = false
         self.engine = nil
+        engine.onHeard = nil
+        engine.onRecognitionEnded = nil
         engine.cancel()
         if !model.voice.isOn {
             model.background.resumeAudio()

@@ -87,13 +87,13 @@ enum VoiceError: LocalizedError {
     /// In English, for the log and for the model when a step's outcome is unknown.
     var errorDescription: String? {
         switch self {
-        case .bridge(404, _): "The voice bridge doesn't know this address. Copy it again from the Mac."
+        case .bridge(404, _): "语音服务地址无效，请检查模型设置。"
         case .bridge(let code, let reason): "The voice bridge answered \(code): \(reason ?? "no reason given")"
-        case .realtime(let code, let reason): "OpenAI answered \(code): \(reason)"
-        case .noBridge: "Set up Poki's model first (an OpenAI key talks fastest), or enter a voice bridge address from your Mac."
-        case .appAudioNeedsKeyOrBridge: "Ask about App Audio isn't available with ChatGPT sign-in alone. Add an API key or voice bridge, or stop listening to app audio to keep using ChatGPT voice."
+        case .realtime(let code, let reason): "语音服务返回 \(code)，\(reason)"
+        case .noBridge: "请在模型设置中登录 ChatGPT 并选用该账号，或配置支持实时语音的模型。本机语音无需账号。"
+        case .appAudioNeedsKeyOrBridge: "当前语音服务不能处理应用音频。请关闭应用音频后再开始实时对话。"
         case .timeout(let what): "\(what) took too long."
-        case .noPath: "The voice connection could not reach OpenAI over this network. Check Wi-Fi or cellular, or a VPN or proxy app that blocks calls, then try again."
+        case .noPath: "连不上实时语音服务，请检查网络连接后重试。"
         case .noWebRTC: "WebRTC could not start"
         case .noOffer: "WebRTC made no connection offer."
         }
@@ -102,14 +102,14 @@ enum VoiceError: LocalizedError {
     /// For the talk bar, in Poki's language. A reason the bridge or OpenAI sent stays in their words.
     var words: String {
         switch self {
-        case .bridge(404, _): AppLocalization.text(LocalizedStringResource("The voice bridge doesn't know this address. Copy it again from the Mac."))
+        case .bridge(404, _): "语音服务地址无效，请检查模型设置。"
         case .bridge(let code, let reason):
             AppLocalization.text(LocalizedStringResource("The voice bridge answered \(code): \(reason ?? AppLocalization.text(LocalizedStringResource("no reason given")))"))
-        case .realtime(let code, let reason): AppLocalization.text(LocalizedStringResource("OpenAI answered \(code): \(reason)"))
-        case .noBridge: AppLocalization.text(LocalizedStringResource("Set up Poki's model first (an OpenAI key talks fastest), or enter a voice bridge address from your Mac."))
-        case .appAudioNeedsKeyOrBridge: AppLocalization.text(LocalizedStringResource("Ask about App Audio isn't available with ChatGPT sign-in alone. Add an API key or voice bridge, or stop listening to app audio to keep using ChatGPT voice."))
+        case .realtime(let code, let reason): "语音服务返回 \(code)，\(reason)"
+        case .noBridge: "请在模型设置中登录 ChatGPT 并选用该账号，或配置支持实时语音的模型。本机语音无需账号。"
+        case .appAudioNeedsKeyOrBridge: "当前语音服务不能处理应用音频。请关闭应用音频后再开始实时对话。"
         case .timeout(let what): AppLocalization.text(LocalizedStringResource("\(what) took too long."))
-        case .noPath: AppLocalization.text(LocalizedStringResource("The voice connection could not reach OpenAI over this network. Check Wi-Fi or cellular, or a VPN or proxy app that blocks calls, then try again."))
+        case .noPath: "连不上实时语音服务，请检查网络连接后重试。"
         case .noWebRTC: AppLocalization.text(LocalizedStringResource("WebRTC could not start"))
         case .noOffer: AppLocalization.text(LocalizedStringResource("WebRTC made no connection offer."))
         }
@@ -193,6 +193,20 @@ struct VoiceLine: Identifiable, Equatable {
     let role: Role
     var text: String
     var at = Date()
+}
+
+/// Short-lived captions stay with one text conversation and one realtime destination.
+/// Only direct voice connections accept this preamble. Subscription voice starts a fresh thread.
+struct XiavisVoiceScope: Equatable {
+    let conversation: String?
+    let account: VoiceAccount
+    let endpoint: URL
+    let model: String
+    let revision: Int
+
+    func mayResume(_ previous: Self?, elapsed: TimeInterval, limit: TimeInterval) -> Bool {
+        self == previous && elapsed >= 0 && elapsed < limit
+    }
 }
 
 enum VoicePhase: Equatable {
@@ -507,6 +521,10 @@ final class VoiceModel {
     /// in leaves both as they were.
     private var lastEnd: Date?
     private var lastLines: [VoiceLine] = []
+    private var previousScope: XiavisVoiceScope?
+    private var currentScope: XiavisVoiceScope?
+    private var startedInConversation: String?
+    var currentConversation: (@MainActor () -> String?)?
     private var inBackground = UIApplication.shared.applicationState == .background
 
     /// How long a background conversation waits while completely idle before ending and releasing the microphone.
@@ -673,10 +691,18 @@ final class VoiceModel {
     var isLive: Bool { link != nil }
 
     /// How voice runs now, for the settings screen.
+    var liveServiceName: String? {
+        if usesChatGPTSubscription { return "ChatGPT" }
+        guard let account = VoiceDirect.account(in: storage),
+              VoiceDirect.apiKey(for: account, storage: storage) != nil else { return nil }
+        return account.name(in: storage)
+    }
+
     var route: String {
+        if usesChatGPTSubscription { return "ChatGPT" }
         if case .custom = VoiceDirect.account(in: storage) { return AppLocalization.text(LocalizedStringResource("\(VoiceDirect.settingsAccount(in: storage).name(in: storage)), straight from this iPhone")) }
         if VoiceDirect.apiKey(in: storage) != nil { return AppLocalization.text(LocalizedStringResource("Your OpenAI key, straight from this iPhone")) }
-        if VoiceDirect.canDictate(in: storage) { return AppLocalization.text(LocalizedStringResource("Dictation to \(ModelKeys.selectedModelName(in: storage)); Poki reads the answer aloud")) }
+        if VoiceDirect.canDictate(in: storage) { return "本机听写 · \(ModelKeys.selectedModelName(in: storage))" }
         return AppLocalization.text(LocalizedStringResource("Not set up"))
     }
 
@@ -770,6 +796,8 @@ final class VoiceModel {
             return nil
         }
         phase = .connecting
+        startedInConversation = currentConversation?()
+        currentScope = nil
         needsChatGPTSignIn = false
         session = nextSession
         let number = session
@@ -797,6 +825,17 @@ final class VoiceModel {
         let key = VoiceDirect.apiKey(for: account, storage: storage)
         let wantsSubscription = usesChatGPTSubscription && microphone && !rehearsing
         let subscription = wantsSubscription && appAudio == nil
+        if microphone, !subscription, !rehearsing, appAudio == nil, let account,
+           let endpoint = account.base(in: storage), key != nil {
+            currentScope = XiavisVoiceScope(conversation: startedInConversation, account: account,
+                                            endpoint: endpoint, model: ModelCatalog.voiceModelID(for: account, storage: storage),
+                                            revision: ModelKeys.saved)
+        }
+        if currentScope == nil || currentScope != previousScope {
+            lastEnd = nil
+            lastLines.removeAll()
+            previousScope = nil
+        }
         if !subscription, key == nil, !rehearsing {
             if VoiceDirect.canDictate(in: storage), microphone, appAudio == nil {
                 await startDictation(session: number)
@@ -975,11 +1014,11 @@ final class VoiceModel {
     }
 
     private static var openingUncertainAfterAction: String {
-        AppLocalization.text(LocalizedStringResource("Connection lost after Poki started working. Nothing was sent again. Check whether the rest of what you said went through.", table: "Entry"))
+        "实时语音已断开，前面的话可能已送达，没有重发。"
     }
 
     private static var openingUncertainEarlierPart: String {
-        AppLocalization.text(LocalizedStringResource("Connection lost after Poki started working. Only the unsent end will be sent as text. Check whether the earlier part was already handled.", table: "Entry"))
+        "实时语音已断开，前面的话可能已送达，请核对。"
     }
 
     private func sendOpeningAudioIfReady() -> Bool {
@@ -1080,10 +1119,9 @@ final class VoiceModel {
             if let audio { text = try? await openingSpeech.transcribe(audio) }
             else { text = nil }
             guard session == number, !Task.isCancelled else { return }
-            if let text, !text.isEmpty, openingSpeech.sendText(text) {
-                let notice = plan.hasUncertainEarlierAudio
-                    ? Self.openingUncertainEarlierPart
-                    : AppLocalization.text(LocalizedStringResource("Voice couldn’t connect. I’ll handle this as text.", table: "Entry"))
+            if let text, !text.isEmpty, startedInConversation == currentConversation?(), openingSpeech.sendText(text) {
+                let notice = (plan.hasUncertainEarlierAudio ? Self.openingUncertainEarlierPart : "实时语音未接通。")
+                    + "未送达的内容已转写，请在当前对话点「使用语音草稿」核对后发送。"
                 await openingSpeech.announce(notice)
                 if session == number { phase = .off }
             } else {
@@ -1145,6 +1183,12 @@ final class VoiceModel {
         transcript = nil
         let said = lines.count >= ended.from ? Array(lines[ended.from...]) : []
         guard let onConversationEnded, !said.isEmpty else { return }
+        // The user can change threads while a remote session finishes closing. In that case
+        // leave the completed voice session in history rather than attaching it to another chat.
+        guard startedInConversation == currentConversation?() else {
+            lines.removeAll()
+            return
+        }
         onConversationEnded(said, ended.started)
         // Now in the chat's own session: the voice row (kept while it ran, in case Poki closed) goes.
         SessionStore.shared.delete(ended.id)
@@ -1245,14 +1289,17 @@ final class VoiceModel {
         interrupted = false
         stallWatch?.cancel()
         stallWatch = nil
-        if appAudio != nil {
+        if appAudio != nil || currentScope == nil || currentScope?.revision != ModelKeys.saved ||
+            startedInConversation != currentConversation?() {
             lastEnd = nil
             lastLines = []
+            previousScope = nil
         } else if ready || liveCloseTimeout != nil, let from = transcript?.from {
             let said = lines[min(from, lines.count)...].filter { $0.role == .you || $0.role == .poki }
             if !said.isEmpty {
                 lastEnd = time.now()
-                lastLines = said
+                lastLines = Array(said.suffix(Self.carriedLines))
+                previousScope = currentScope
             }
         }
         liveCloseTimeout?.cancel()
@@ -1421,13 +1468,16 @@ final class VoiceModel {
 
     /// A conversation opened soon after the last one hears what was said last, so it goes on from there.
     private func carryOver(_ link: VoiceConnection) {
-        guard let lastEnd, time.now().timeIntervalSince(lastEnd) < Self.carryOver else { return }
+        guard let lastEnd, let currentScope, currentScope.revision == ModelKeys.saved,
+              currentScope.conversation == currentConversation?(),
+              currentScope.mayResume(previousScope, elapsed: time.now().timeIntervalSince(lastEnd),
+                                     limit: Self.carryOver) else { return }
         let turns = lastLines.suffix(Self.carriedLines)
         if usesLive {
             link.send(note(liveCarryOver(turns)))
             return
         }
-        let said = turns.map { "\($0.role == .you ? "User" : "Poki"): \($0.text)" }.joined(separator: "\n")
+        let said = turns.map { "\($0.role == .you ? "User" : "xiavis"): \($0.text)" }.joined(separator: "\n")
         link.send(note("This continues a conversation from a few minutes ago. What was said, oldest first. Use it only as context for what the user says next; do not answer or repeat it.\n" + said))
     }
 
@@ -1437,7 +1487,7 @@ final class VoiceModel {
         // Preserve the latest request even when Poki's reply is long.
         var priority = [turns.lastIndex { $0.role == .you }, turns.indices.last].compactMap { $0 }
         if priority.count == 2 && priority[0] == priority[1] { priority.removeLast() }
-        func label(for index: Int) -> String { turns[index].role == .you ? "\nUser: " : "\nPoki: " }
+        func label(for index: Int) -> String { turns[index].role == .you ? "\nUser: " : "\nxiavis: " }
         let replyBytes = priority.dropFirst().first.map { label(for: $0).utf8.count + turns[$0].text.utf8.count } ?? 0
         let replyReserve = min(available / 2, replyBytes)
         var kept: [Int: String] = [:]
@@ -1494,7 +1544,7 @@ final class VoiceModel {
             }
             if lines.last?.text != text { lines.append(VoiceLine(role: .you, text: text)) }
             guard let chat = AskPoki.chat else { phase = .lost(VoiceError.noBridge.words); return }
-            if chat.running { lines.append(VoiceLine(role: .note, text: AppLocalization.text(LocalizedStringResource("Poki is still on the last task.")))); phase = .listening; return }
+            if chat.running { lines.append(VoiceLine(role: .note, text: "上一条消息还在处理中。")); phase = .listening; return }
             let before = chat.entries.count
             chat.send(spoken: text)
             if let local = chat.localTodayReply {
@@ -1525,7 +1575,7 @@ final class VoiceModel {
         let allowed = await Dictation.allowed()
         guard number == session, !Task.isCancelled else { return }
         guard allowed else {
-            setLost(AppLocalization.text(LocalizedStringResource("Poki needs the microphone and speech recognition: allow them in Settings › Poki.")), session: number)
+            setLost("请在系统设置中允许 xiavis 使用麦克风和语音识别。", session: number)
             return
         }
         let dictation = Dictation()

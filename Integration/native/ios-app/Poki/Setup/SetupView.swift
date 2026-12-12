@@ -379,7 +379,7 @@ private struct LoopbackPage: View {
         } footer: {
             Group {
                 if model.servicesSilent, monitor.isWorking {
-                    Text("The loopback is on, but this iPhone does not answer through it yet. Turn \(chosen?.name ?? "your app") off and on again, then pair again.")
+                    Text("回环已连接，但配对服务未响应。先检查代理并返回「本地连接」重新检测。")
                 } else if monitor.isWorking {
                     Text("It works. You are done with this step.")
                 } else if let localTrouble {
@@ -711,7 +711,7 @@ private struct PairingPage: View {
 
 // MARK: 6, background
 
-/// Stay On in Background, one section: location set to Always, and Live Activities.
+/// Optional backup for background interruptions. This screen never requests access on appearance.
 struct BackgroundPage: View {
     @Environment(AppModel.self) private var model
 
@@ -720,7 +720,6 @@ struct BackgroundPage: View {
         Section {
             Button(action: location) {
                 SettingsRow(title: "Location", symbol: "location", value: locationValue,
-                            warns: background.allowed && !background.always || background.denied,
                             valueIsAction: background.authorization == .notDetermined,
                             accessory: background.always ? .done : nil)
                     .contentShape(.rect)
@@ -730,18 +729,14 @@ struct BackgroundPage: View {
             Button { if !model.activitiesEnabled { openSettings(model, for: .background) } } label: {
                 SettingsRow(title: "Live Activities", symbol: "platter.filled.bottom.iphone",
                             value: model.activitiesEnabled ? nil : AppLocalization.text(LocalizedStringResource("Off")),
-                            warns: !model.activitiesEnabled, accessory: model.activitiesEnabled ? .done : nil)
+                            accessory: model.activitiesEnabled ? .done : nil)
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("background.activities")
         } footer: {
             Group {
-                if background.authorization != .notDetermined, !background.always {
-                    Text("请在系统设置中将位置权限设为「始终」，以便在后台保持连接。地点和提醒在你启用后使用位置。")
-                } else {
-                    Text("xiavis 可利用位置权限保持后台连接。地点和提醒在你启用后使用位置。")
-                }
+                Text("读屏开启时，xiavis 会尝试通过静音音频在后台运行。音频中断时，可用「始终」定位辅助保持连接。定位和实时活动都可以跳过，系统仍可能暂停后台运行。")
             }
             .settingsFooter()
         }
@@ -939,25 +934,20 @@ struct SetupStepPage: View {
             if hero {
                 StartHero(symbol: step.symbol, title: step.rowTitle, line: step.pageSummary,
                           done: model.stepReadyForUse(step))
-            } else {
-            Section {
-                LabeledContent {
-                    if step == .loopback && model.loopback.state == .checking && model.setup.loopback != .none {
-                        Text("Checking…").foregroundStyle(.secondary)
-                    } else {
-                        Text(model.stepReadyForUse(step) ? "Done" : "Needed").foregroundStyle(model.stepReadyForUse(step) ? Color.green : Color.orange)
+            } else if step != .background {
+                let status = XiaConnectionStatus.current(model)
+                Section {
+                    LabeledContent {
+                        Text(verbatim: step == .loopback ? status.loopbackText : status.pairingText)
+                    } label: {
+                        Label("Status", systemImage: step.symbol)
                     }
-                } label: {
-                    // "Status", not the step's name: the page's title already says it (the owner,
-                    // Nov 20 2026: say each thing once).
-                    Label("Status", systemImage: step.symbol)
+                } footer: {
+                    Group {
+                        Text(step.pageSummary)
+                    }
+                    .settingsFooter()
                 }
-            } footer: {
-                Group {
-                    Text(step.pageSummary)
-                }
-                .settingsFooter()
-            }
             }
             // The loopback's page offers the cellular shortcut itself (LoopbackPage, the owner's rule).
             content

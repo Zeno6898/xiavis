@@ -118,6 +118,16 @@ struct XiaTodayBackButton: View {
     }
 }
 
+/// Keep unsent text in memory, including quotes from voice. Binding a session ID
+/// rather than the current selection keeps a delayed edit in its original thread.
+struct XiaSessionDrafts {
+    private var bySession: [String: String] = [:]
+    subscript(_ id: String) -> String {
+        get { bySession[id] ?? "" }
+        set { bySession[id] = newValue.isEmpty ? nil : newValue }
+    }
+}
+
 /// Today is the entry point. Conversations keep their upstream drawer and wide-column layout.
 struct RootView: View {
     @Environment(AppModel.self) private var model
@@ -129,7 +139,12 @@ struct RootView: View {
     @State private var sidebarWidth: CGFloat?
     private var showsSidebar: Bool { sidebarWidth != nil && wide != .today }
     // Both navigation layouts share the composer while the window changes size.
-    @State private var draft = UserDefaults.standard.string(forKey: "pokiDraft") ?? ""
+    @State private var drafts = XiaSessionDrafts()
+
+    private var activeDraft: Binding<String> {
+        let id = chat.sessionID
+        return Binding(get: { drafts[id] }, set: { drafts[id] = $0 })
+    }
 
     private static let regularSidebarWidth: CGFloat = 375
     private static let minimumDuoSidebarWidth: CGFloat = 280
@@ -313,7 +328,7 @@ struct RootView: View {
 
     private func chatPage(split: Bool) -> some View {
         ChatView(
-            sharedDraft: $draft,
+            sharedDraft: activeDraft,
             openVoice: openLiveVoice,
             openLocalVoice: { openLocalVoice(start: true) },
             openChatGPTSignIn: { signingInForVoice = true },
@@ -532,6 +547,9 @@ struct RootView: View {
         .onAppear {
             openLaunchScreen()
             #if DEBUG
+            if let seed = UserDefaults.standard.string(forKey: "pokiDraft"), drafts[chat.sessionID].isEmpty {
+                drafts[chat.sessionID] = seed
+            }
             MemorySourceUITestFixture.beginActualLiveTaskIfRequested(chat)
             #endif
         }
@@ -588,7 +606,10 @@ struct RootView: View {
             openRun(id)
         case "chat":
             if let text = items?.first(where: { $0.name == "text" })?.value, !text.isEmpty {
-                draft = text
+                let id = chat.sessionID
+                if !drafts[id].isEmpty { drafts[id] += "\n" }
+                drafts[id] += text
+                chat.setDraftActivity(true)
             }
             detailsOpen = false
             show(.chat)
@@ -648,8 +669,9 @@ struct RootView: View {
     private func takeNoticeEntry() {
         guard scenePhase == .active, let destination = XiavisNoticeEntry.shared.take() else { return }
         detailsOpen = false
-        show(.today)
+        if destination != .chat { show(.today) }
         switch destination {
+        case .chat: show(.chat)
         case .todo(let id):
             XiaTodayStore.shared.reloadIfNeeded()
             if XiaTodayStore.shared.items.contains(where: { $0.id == id }) { todayPath.append(FeatureRoute.todo(id)) }
@@ -669,6 +691,7 @@ struct RootView: View {
     /// id is open over the chat (iPhone) or beside the list (iPad), the chat comes back. The drawer stays
     /// as it is: the owner is in it.
     private func leave(_ id: String) {
+        drafts[id] = ""
         chat.conversationLeft(id)
         if wide == .session(id) { wide = .chat }
         if home == NavigationPath([HomeRoute.session(id)]) { home = NavigationPath() }

@@ -2,6 +2,59 @@ import XCTest
 @testable import Poki
 
 final class XiaVoiceInputTests: XCTestCase {
+    @MainActor
+    func testExpiredLoginOpensSignInAndNetworkFailuresOnlyRetry() throws {
+        let queue = NoticeQueue()
+        var signs = 0, retries = 0
+        ComposerInputView.postVoiceFailure(.failed("expired"), needsSignIn: true, notices: queue,
+                                           signIn: { signs += 1 }, retry: { retries += 1 })
+        let login = try XCTUnwrap(queue.current)
+        XCTAssertEqual(login.actionTitle, "重新登录")
+        queue.act(login.id)
+        XCTAssertEqual(signs, 1)
+        XCTAssertEqual(retries, 0)
+        ComposerInputView.postVoiceFailure(.failed("offline"), needsSignIn: false, notices: queue,
+                                           signIn: { signs += 1 }, retry: { retries += 1 })
+        let retry = try XCTUnwrap(queue.current)
+        queue.act(retry.id)
+        XCTAssertEqual(signs, 1)
+        XCTAssertEqual(retries, 1)
+        XCTAssertNil(queue.current)
+    }
+
+    @MainActor
+    func testVoiceContextOnlyResumesForSameAccountModelEndpointAndThread() throws {
+        let destination = try XCTUnwrap(URL(string: "https://one.invalid"))
+        let other = try XCTUnwrap(URL(string: "https://two.invalid"))
+        func scope(_ thread: String = "first", account: VoiceAccount = .openai, endpoint: URL? = nil,
+                   model: String = "voice", revision: Int = 1) -> XiavisVoiceScope {
+            XiavisVoiceScope(conversation: thread, account: account, endpoint: endpoint ?? destination,
+                             model: model, revision: revision)
+        }
+        let previous = scope()
+        func canResume(_ current: XiavisVoiceScope, elapsed: TimeInterval = 5) -> Bool {
+            current.mayResume(previous, elapsed: elapsed, limit: VoiceModel.carryOver)
+        }
+        XCTAssertTrue(canResume(scope()))
+        XCTAssertFalse(canResume(scope("next")))
+        XCTAssertFalse(canResume(scope(account: .custom(UUID()))))
+        XCTAssertFalse(canResume(scope(endpoint: other)))
+        XCTAssertFalse(canResume(scope(model: "other")))
+        XCTAssertFalse(canResume(scope(revision: 2)))
+        XCTAssertFalse(canResume(scope(), elapsed: -1))
+        XCTAssertFalse(canResume(scope(), elapsed: VoiceModel.carryOver))
+        XCTAssertFalse(previous.mayResume(nil, elapsed: 0, limit: VoiceModel.carryOver))
+    }
+
+    @MainActor
+    func testLiveVoiceDeclaresNoPhoneOrTodoTools() {
+        XCTAssertTrue(VoiceDirect.codexTools.isEmpty)
+        XCTAssertTrue(VoiceDirect.localTools.isEmpty)
+        XCTAssertTrue(VoiceModel.phoneTools.isEmpty)
+        XCTAssertEqual(VoiceDirect.session["tool_choice"] as? String, "none")
+        XCTAssertEqual((VoiceDirect.session["tools"] as? [[String: Any]])?.count, 0)
+    }
+
     func testOnlyOneConfirmedTranscriptCanTriggerAnAction() {
         var input = XiaVoiceInput()
         let id = input.request()

@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import SwiftUI
 import UIKit
 
@@ -87,6 +88,8 @@ struct XiaVoiceSheet: View {
     @State private var speaker = Dictation()
     @FocusState private var editing: Bool
     @State private var focusDraftOnAppear = false
+    @State private var configuringVoice = false
+    @State private var liveService: String?
 
     private var text: String { input.text.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -99,8 +102,7 @@ struct XiaVoiceSheet: View {
                     } else {
                         capture
                     }
-                    if input.phase != .asking, input.phase != .finishing,
-                       model.voice.canTalkLive, !model.voice.isOn {
+                    if input.phase != .asking, input.phase != .finishing, !model.voice.isOn {
                         liveConversation
                     }
                 }
@@ -114,6 +116,9 @@ struct XiaVoiceSheet: View {
             .scrollBounceBehavior(.basedOnSize)
             .background(XiaStyle.canvas.ignoresSafeArea())
             .tint(XiaStyle.accent)
+            .navigationDestination(isPresented: $configuringVoice) {
+                ModelSettingsView()
+            }
             .navigationTitle("本机语音")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -134,11 +139,18 @@ struct XiaVoiceSheet: View {
         .onChange(of: scenePhase, initial: true) { _, phase in
             active = phase == .active
             if phase == .active {
+                liveService = model.voice.liveServiceName
                 if let id = pendingStart { begin(id) }
-                else if startAutomatically, input.phase == .idle { request() }
+                else if startAutomatically, input.phase == .idle, !configuringVoice { request() }
             } else if phase == .background || (input.phase != .asking && input.phase != .idle) {
                 interrupt()
             }
+        }
+        .onChange(of: configuringVoice) { _, showing in
+            if !showing { liveService = model.voice.liveServiceName }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ModelKeys.changed).receive(on: RunLoop.main)) { _ in
+            liveService = model.voice.liveServiceName
         }
         .onChange(of: model.voice.isOn) { _, isOn in
             if isOn { leave(.close) }
@@ -151,8 +163,18 @@ struct XiaVoiceSheet: View {
     }
 
     private var liveConversation: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Button { leave(.live) } label: {
+        let service = liveService
+        return VStack(alignment: .leading, spacing: 4) {
+            Button {
+                if let service, model.voice.liveServiceName == service {
+                    leave(.live)
+                } else {
+                    // Stop local capture before opening any login sheet. The current draft is retained.
+                    editing = false
+                    stop()
+                    configuringVoice = true
+                }
+            } label: {
                 HStack(spacing: 12) {
                     Image(systemName: "waveform")
                         .font(.system(size: 18, weight: .medium))
@@ -160,7 +182,7 @@ struct XiaVoiceSheet: View {
                         .frame(width: 36, height: 36)
                         .background(XiaStyle.mist, in: .rect(cornerRadius: 12))
                         .accessibilityHidden(true)
-                    Text("开始实时对话")
+                    Text(service == nil ? "设置实时对话" : "开始实时对话")
                         .font(.body.weight(.semibold)).foregroundStyle(XiaStyle.ink)
                     Spacer(minLength: 0)
                     Image(systemName: "chevron.right")
@@ -171,8 +193,9 @@ struct XiaVoiceSheet: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("voice.live")
-            Text("实时对话会把接下来的语音发送给已配置的模型。")
+            .accessibilityIdentifier(service == nil ? "voice.setup" : "voice.live")
+            Text(service.map { "接下来的语音会发给 \($0)，转写会保存在对话中。通话不操作手机或读取本机记录。结束后，明确的安排可一键记为待办。" }
+                 ?? "本机记待办、查安排无需账号。想连续聊天，可登录并选用 ChatGPT，或配置支持实时语音的模型。")
                 .font(.footnote).foregroundStyle(XiaStyle.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.leading, typeSize.isAccessibilitySize ? 0 : 48)

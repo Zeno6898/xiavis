@@ -33,6 +33,7 @@ final class AppModel {
     private func refreshXiaRelay() {
         let address = activeRelay
         if address != xiaConnectedRelay {
+            if connectionAsk != nil { answerConnection(false) }
             if xiaConnectedRelay != nil { core.stop() }
             xiaConnectedRelay = address
             if let address { core.start(relay: address) }
@@ -789,6 +790,7 @@ final class AppModel {
     /// setup step the person just did in Settings.
     func becameActive() {
         inFront = true
+        if let ask = connectionAsk { showConnectionQuestion(ask) }
         startSigner()
         refreshXiaRelay()
         Task {
@@ -944,14 +946,31 @@ final class AppModel {
         loopback.check()
     }
 
-    /// A sign-in from a client outside the relay's known list, waiting for the owner (an alert in the
-    /// app and a notification). The relay gives up after 90 s, and so does this.
+    /// An external sign-in needs an explicit answer on this phone before the relay times out.
+    /// Show it above the actual visible page, including Settings and the local voice sheet.
     struct ConnectionAsk: Identifiable {
         let id = UUID()
         let client: String
         let callback: String
         let connector: String
+        let expires = Date().addingTimeInterval(88)
+
+        func canAllow(id: UUID, active: Bool, now: Date) -> Bool {
+            id == self.id && active && now < expires
+        }
+
+        // Client metadata is untrusted. Keep it on one line and strip directional overrides.
+        static func display(_ value: String, limit: Int) -> String {
+            let scalars = value.unicodeScalars.filter {
+                !CharacterSet.controlCharacters.contains($0) && !CharacterSet.newlines.contains($0)
+            }
+            let plain = String(String.UnicodeScalarView(scalars)).trimmingCharacters(in: .whitespaces)
+            if plain.isEmpty { return "未提供" }
+            return plain.count <= limit ? plain : String(plain.prefix(limit)) + "…"
+        }
     }
+    @ObservationIgnored private var connectionAlert: UIAlertController?
+    @ObservationIgnored private var connectionPresentation: Task<Void, Never>?
     private(set) var connectionAsk: ConnectionAsk?
     private var connectionAnswer: CheckedContinuation<Bool, Never>?
 
@@ -959,22 +978,73 @@ final class AppModel {
         answerConnection(false) // one at a time: an older ask is declined
         let name = identity.secrets.first { $0.hash == connector }?.name ?? AppLocalization.text(LocalizedStringResource("a connector"))
         let ask = ConnectionAsk(client: client, callback: callback, connector: name)
-        log.add("relay", "\(client) at \(callback) asks to sign in through \(name): waiting for the owner")
+        log.add("relay", "new connection waiting for the owner")
         ConnectionNotice.post(ask)
         let ok = await withCheckedContinuation { (c: CheckedContinuation<Bool, Never>) in
             connectionAsk = ask
             connectionAnswer = c
+            showConnectionQuestion(ask)
             Task { @MainActor [weak self] in
                 try? await Task.sleep(for: .seconds(88))
                 if self?.connectionAsk?.id == ask.id { self?.answerConnection(false) }
             }
         }
-        log.add("relay", ok ? "the owner allowed \(client) at \(callback)" : "\(client) at \(callback) was not allowed")
+        log.add("relay", ok ? "connection allowed" : "connection declined or expired")
         return ok
     }
 
-    func answerConnection(_ ok: Bool) {
+    private func showConnectionQuestion(_ ask: ConnectionAsk) {
+        guard connectionAlert == nil, inFront, connectionAsk?.id == ask.id else { return }
+        connectionPresentation?.cancel()
+        connectionPresentation = Task { @MainActor [weak self] in
+            while !Task.isCancelled, self?.connectionAsk?.id == ask.id, self?.inFront == true {
+                if self?.presentConnectionQuestion(ask) == true { return }
+                // A sheet transition or system dialog can temporarily cover the presenter.
+                try? await Task.sleep(for: .milliseconds(300))
+            }
+        }
+    }
+
+    private func presentConnectionQuestion(_ ask: ConnectionAsk) -> Bool {
+        guard connectionAlert == nil, UIApplication.shared.applicationState == .active,
+              UIApplication.shared.isProtectedDataAvailable, Date() < ask.expires else { return false }
+        let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive && $0.keyWindow != nil }?.keyWindow
+        guard var presenter = window?.rootViewController else { return false }
+        while let next = presenter.presentedViewController { presenter = next }
+        guard presenter.viewIfLoaded?.window != nil, !(presenter is UIAlertController),
+              !presenter.isBeingPresented, !presenter.isBeingDismissed,
+              presenter.transitionCoordinator == nil else { return false }
+        let client = ConnectionAsk.display(ask.client, limit: 64)
+        let callback = ConnectionAsk.display(ask.callback, limit: 200)
+        let name = ConnectionAsk.display(ask.connector, limit: 64)
+        let alert = UIAlertController(title: "允许外部智能体连接？",
+            message: "应用  \(client)\n回调  \(callback)\n授权地址  \(name)\n\n只允许你刚刚发起的连接。可访问的内容仍由本机授权决定。",
+            preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "拒绝", style: .cancel) { [weak self] _ in
+            self?.answerConnection(false, id: ask.id)
+        })
+        alert.addAction(UIAlertAction(title: "允许", style: .default) { [weak self] _ in
+            self?.answerConnection(true, id: ask.id)
+        })
+        presenter.present(alert, animated: true)
+        guard alert.presentingViewController != nil else { return false }
+        connectionAlert = alert
+        return true
+    }
+
+    private func answerConnection(_ ok: Bool, id: UUID) {
+        guard let ask = connectionAsk, ask.id == id else { return }
+        let active = inFront && UIApplication.shared.applicationState == .active && UIApplication.shared.isProtectedDataAvailable
+        answerConnection(ok && ask.canAllow(id: id, active: active, now: Date()))
+    }
+
+    private func answerConnection(_ ok: Bool) {
         guard let answer = connectionAnswer else { return }
+        connectionPresentation?.cancel()
+        connectionPresentation = nil
+        if let alert = connectionAlert, !alert.isBeingDismissed { alert.dismiss(animated: false) }
+        connectionAlert = nil
         connectionAnswer = nil
         if let ask = connectionAsk { ConnectionNotice.clear(ask) }
         connectionAsk = nil
@@ -1139,7 +1209,7 @@ final class AppModel {
         content.title = AppLocalization.text(LocalizedStringResource("Open Poki Again to Start Another Task"))
         content.body = AppLocalization.text(LocalizedStringResource("Poki closed after you stopped it. Open it to turn it on again."))
         content.interruptionLevel = .timeSensitive
-        content.userInfo = ["poki_link": "poki://chat"]
+        content.userInfo = ["poki_link": "\(XiaAppIdentity.urlScheme)://chat"]
         content.sound = .default
         // Shown at once (the delegate shows banners while Poki is open too); Poki leaves only after
         // iOS has taken the notification, so an exit cannot drop it.
@@ -1169,7 +1239,7 @@ final class AppModel {
         content.title = AppLocalization.text(LocalizedStringResource("Tap to Open Poki"))
         content.body = AppLocalization.text(LocalizedStringResource("Poki restarted so agents can see the screen again. It turns on when it opens."))
         content.interruptionLevel = .timeSensitive
-        content.userInfo = ["poki_link": "poki://chat"]
+        content.userInfo = ["poki_link": "\(XiaAppIdentity.urlScheme)://chat"]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "nz.zheha.poki.relaunch", content: content,
                                                                       trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -1514,7 +1584,7 @@ final class AppModel {
         content.body = AppLocalization.text(LocalizedStringResource("\(agent) used this iPhone through Poki. Open Poki to see what it did."))
         content.sound = .default
         content.interruptionLevel = .timeSensitive
-        content.userInfo = ["poki_link": "poki://chat"]
+        content.userInfo = ["poki_link": "\(XiaAppIdentity.urlScheme)://chat"]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "poki-agent-done-\(agent)", content: content, trigger: nil))
     }
 
@@ -2202,10 +2272,8 @@ final class AppModel {
         content.title = XiaAppIdentity.name
         content.body = reply
         content.sound = .default
-        if timeSensitive {
-            content.interruptionLevel = .timeSensitive
-            content.userInfo = ["poki_link": "poki://chat"]
-        }
+        content.userInfo = ["poki_link": "\(XiaAppIdentity.urlScheme)://chat"]
+        if timeSensitive { content.interruptionLevel = .timeSensitive }
         content.threadIdentifier = "chat"
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "poki-reply", content: content, trigger: nil))
     }
@@ -2957,6 +3025,7 @@ final class AppModel {
     func revoke(_ secret: ConnectorSecret) { identity.revoke(secret); accessChanged() }
     func rename(_ secret: ConnectorSecret, to name: String) { identity.rename(secret, to: name) }
     private func accessChanged() {
+        if connectionAsk != nil { answerConnection(false) }
         host.update(key: identity.signingKey, hashes: identity.accessHashes)
         core.accessChanged()
     }

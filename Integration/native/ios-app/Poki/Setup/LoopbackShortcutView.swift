@@ -11,8 +11,7 @@ struct CellularShortcutSection: View {
             NavigationLink {
                 LoopbackShortcutPage().settingsPage()
             } label: {
-                SettingsRow(title: reconnect.isSetUp ? "How It Is Set Up" : "Set It Up Step by Step", symbol: "list.number",
-                            accessory: reconnect.isSetUp ? .done : nil)
+                SettingsRow(title: "查看重连步骤", symbol: "list.number")
             }
             .accessibilityIdentifier("cellularShortcut.guide")
             if reconnect.canRun {
@@ -21,7 +20,7 @@ struct CellularShortcutSection: View {
                 Button {
                     openURL(LoopbackShortcut.run)
                 } label: {
-                    SettingsRow(title: "Run the Shortcut", symbol: "play", accessory: .leaves)
+                    SettingsRow(title: "尝试重连", symbol: "play", accessory: .leaves)
                 }
                 .accessibilityIdentifier("cellularShortcut.run")
             }
@@ -33,7 +32,7 @@ struct CellularShortcutSection: View {
             .settingsHeader()
         } footer: {
             Group {
-                Text("本地连接已经可用时，可以直接读屏。也可用快捷指令在断线时重试。")
+                Text("读屏正常时可以跳过。若经常断线，可手动创建重连快捷指令。")
             }
             .settingsFooter()
         }
@@ -45,13 +44,13 @@ struct LoopbackShortcutLastRun: View {
     @ObservedObject private var reconnect = LoopbackShortcut.shared
 
     private var lastRun: String {
-        guard let at = reconnect.lastAt else { return AppLocalization.text(LocalizedStringResource("Not Yet")) }
-        if !reconnect.lastWorked { return AppLocalization.text(LocalizedStringResource("Did Not Connect")) }
+        guard let at = reconnect.lastAt else { return "暂无记录" }
+        if !reconnect.lastWorked { return "未成功" }
         return at.formatted(.relative(presentation: .named))
     }
 
     var body: some View {
-        SettingsRow(title: "Last Run", symbol: "clock", value: lastRun, warns: reconnect.lastAt != nil && !reconnect.lastWorked)
+        SettingsRow(title: "上次重连", symbol: "clock", value: lastRun, warns: reconnect.lastAt != nil && !reconnect.lastWorked)
             .accessibilityIdentifier("cellularShortcut.lastRun")
     }
 }
@@ -73,35 +72,35 @@ struct LoopbackShortcutSteps: View {
             if let appName {
                 GuideLine(number: 2, text: "如果快捷指令需要先启动代理 VPN，选择 \(appName)。")
             }
-            GuideLine(number: 3, text: "添加「重新连接 xiavis」动作，保存并试运行。")
+            GuideLine(number: appName == nil ? 2 : 3, text: "添加「重新连接 xiavis」动作并保存。")
             Button("打开快捷指令", systemImage: "square.2.layers.3d") { openURL(reconnect.take()) }
                 .accessibilityIdentifier("cellularShortcut.get")
         } header: {
             Group {
-                Text("创建快捷指令")
+                Text("1. 创建重连快捷指令（可选）")
             }
             .settingsHeader()
         }
 
         Section {
             if reconnect.canRun {
-                Button("Run the Shortcut", systemImage: "play") { openURL(LoopbackShortcut.run) }
+                Button("试运行快捷指令", systemImage: "play") { openURL(LoopbackShortcut.run) }
                     .accessibilityIdentifier("cellularShortcut.runOnce")
             }
             LoopbackShortcutLastRun()
         } header: {
             Group {
-                Text("2. Try It Once")
+                Text("2. 保存后试运行")
             }
             .settingsHeader()
         } footer: {
             Group {
                 if reconnect.isSetUp {
-                    Text("这次连接成功。")
+                    Text("上次重连成功。当前读屏状态请看「本地连接」。")
                 } else if reconnect.lastAt != nil {
-                    Text("It ran but the loopback did not come on. Check step 2 of the loopback, then run it again.")
+                    Text("上次未能重连。请检查代理和回环设置后再试。")
                 } else {
-                    Text("Run it once, then check Last Run.")
+                    Text("打开「快捷指令」不会自动创建指令。保存后运行一次，再回来查看结果。")
                 }
             }
             .settingsFooter()
@@ -111,12 +110,12 @@ struct LoopbackShortcutSteps: View {
             NavigationLink {
                 HistoryShortcutGuide().settingsPage().outsideStartFlow().onAppear { reconnect.asked = true }
             } label: {
-                Text("添加 Wi-Fi 自动化")
+                Text("离开 Wi-Fi 时重连（可选）")
             }
             .accessibilityIdentifier("cellularShortcut.byHand")
         } footer: {
             Group {
-                Text("可尝试在离开 Wi-Fi 时运行这个快捷指令。蜂窝和锁屏表现需在手机上验证。")
+                Text("仅在离开 Wi-Fi 时经常中断才需要设置。请在手机上验证蜂窝网络和锁屏后的效果。")
             }
             .settingsFooter()
         }
@@ -126,9 +125,15 @@ struct LoopbackShortcutSteps: View {
 /// Settings' page for the shortcut: the same steps as the start flow.
 struct LoopbackShortcutPage: View {
     var body: some View {
-        Form { LoopbackShortcutSteps() }
-            .navigationTitle("断线恢复")
-            .navigationBarTitleDisplayMode(.inline)
+        Form {
+            Section {
+                Text("回环和读屏稳定时可以跳过这一页。快捷指令只用于断线重试，不会替你安装或配置代理。")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            LoopbackShortcutSteps()
+        }
+        .navigationTitle("断线恢复")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
@@ -142,31 +147,30 @@ struct GuideLine: View {
     }
 }
 
-/// The Wi-Fi automation added by hand, for an iPhone where the shared shortcut arrives without it.
-/// The shortcut itself comes from the link, so the automation only has to run it.
+/// Optional trigger for the shortcut the owner created earlier.
 struct HistoryShortcutGuide: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
         List {
             Section {
-                GuideLine(number: 1, text: "Open Shortcuts and tap Automation.")
-                GuideLine(number: 2, text: "Tap the plus button, then tap Wi-Fi.")
-                GuideLine(number: 3, text: "Pick Any Network, and pick the choice for when this iPhone leaves Wi-Fi.")
-                GuideLine(number: 4, text: "Pick Run Immediately, then tap Next.")
+                GuideLine(number: 1, text: "打开「快捷指令」，点「自动化」。")
+                GuideLine(number: 2, text: "点加号，选择 Wi-Fi。")
+                GuideLine(number: 3, text: "选择「任何网络」，触发条件选离开 Wi-Fi。")
+                GuideLine(number: 4, text: "选择「立即运行」，点「下一步」。")
                 GuideLine(number: 5, text: "选择「\(LoopbackShortcut.shortcutName)」，然后点完成。")
-                Button("Open Shortcuts", systemImage: "arrow.up.forward.app") {
+                Button("打开快捷指令", systemImage: "arrow.up.forward.app") {
                     if let url = URL(string: "shortcuts://") { openURL(url) }
                 }
                 .accessibilityIdentifier("cellularShortcut.openShortcuts")
             } footer: {
                 Group {
-                    Text("On older iOS, Automation is a tab at the bottom of Shortcuts.")
+                    Text("不同系统版本的选项名称可能略有不同。")
                 }
                 .settingsFooter()
             }
         }
-        .navigationTitle(AppLocalization.text("Add It by Hand"))
+        .navigationTitle("离开 Wi-Fi 时重连")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

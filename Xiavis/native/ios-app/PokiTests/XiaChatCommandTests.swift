@@ -12,6 +12,18 @@ final class XiaChatCommandTests: XCTestCase {
         calendar.date(from: DateComponents(year: 2026, month: 12, day: day, hour: hour))!
     }
 
+    func testUnsentVoiceAndLateInputStayInTheOriginalConversation() {
+        var drafts = XiaSessionDrafts()
+        drafts["first"] = "语音草稿"
+        XCTAssertTrue(drafts["second"].isEmpty)
+        drafts["second"] = "另一件事"
+        drafts["first"] += "。"
+        XCTAssertEqual(drafts["second"], "另一件事")
+        XCTAssertEqual(drafts["first"], "语音草稿。")
+        drafts["first"] = ""
+        XCTAssertTrue(drafts["first"].isEmpty)
+    }
+
     func testDirectTypedAndDictatedRequests() {
         let cases = [
             ("提醒我明天上午9点交报价", "明天上午9点交报价"),
@@ -104,6 +116,38 @@ final class XiaChatCommandTests: XCTestCase {
     }
 
     @MainActor
+    func testVoiceQuoteOnlyIncludesLastSpokenExchangeAndCannotRunAsALocalCommand() throws {
+        let lines = [VoiceLine(role: .you, text: "Earlier question"),
+                     VoiceLine(role: .poki, text: "Earlier response"),
+                     VoiceLine(role: .you, text: "提醒我明天开会"),
+                     VoiceLine(role: .note, text: "Private status"),
+                     VoiceLine(role: .tool, text: "Private tool output"),
+                     VoiceLine(role: .poki, text: "请用本机语音。")]
+        XCTAssertEqual(ChatModel.suggestedVoiceTodo(lines), "明天开会")
+        XCTAssertNil(ChatModel.suggestedVoiceTodo([VoiceLine(role: .poki, text: "提醒我明天开会")]))
+        XCTAssertNil(ChatModel.suggestedVoiceTodo(lines + [VoiceLine(role: .you, text: "今晚和小禾吃饭吗？")]))
+        XCTAssertNil(ChatModel.suggestedVoiceTodo(lines + [VoiceLine(role: .you, text: "不用了")]))
+        let voiceEntries = SessionStore.entries(voice: lines, started: Date())
+        var session = SavedSession(id: "voice-check", kind: .poki, client: nil, title: "Private voice title",
+                                   started: .now, updated: .now, live: false, outcome: nil,
+                                   entries: voiceEntries, calls: [])
+        XCTAssertNil(session.continuationTask)
+        session.entries.insert(ChatEntry(.you("Previous typed task", delivered: true)), at: 0)
+        XCTAssertEqual(session.continuationTask, "Previous typed task")
+        XCTAssertTrue(session.modelContext.contains("Previous typed task"))
+        XCTAssertFalse(session.modelContext.contains("Private"))
+        XCTAssertFalse(session.modelContext.contains("明天开会"))
+        let quote = try XCTUnwrap(ChatModel.quoteLastExchange(lines))
+        XCTAssertTrue(quote.contains("提醒我明天开会"))
+        XCTAssertTrue(quote.contains("请用本机语音。"))
+        XCTAssertFalse(quote.contains("Earlier"))
+        XCTAssertFalse(quote.contains("Private"))
+        XCTAssertNil(XiaTodayCommand.intent(quote))
+        XCTAssertNil(ChatModel.quoteLastExchange([VoiceLine(role: .poki, text: "Greeting")]))
+        XCTAssertNil(ChatModel.quoteLastExchange([VoiceLine(role: .you, text: " ")]))
+    }
+
+    @MainActor
     func testOwnerQueriesAndVoiceNeverBecomeModelContext() async throws {
         let id = UUID().uuidString
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(id)
@@ -129,6 +173,37 @@ final class XiaChatCommandTests: XCTestCase {
         let handoff = ChatModel(app: model, kind: .handoff, requester: "Test", store: sessions)
         XCTAssertFalse(handoff.sendLocalToday("今天有哪些待办"))
         XCTAssertNil(handoff.localTodayReply)
+        let original = chat.sessionID
+        XCTAssertEqual(model.voice.currentConversation?(), original)
+        XCTAssertFalse(handoff.offerUnsentVoice("Sample"))
+        XCTAssertFalse(chat.offerUnsentVoice(" "))
+        XCTAssertTrue(chat.offerUnsentVoice("  提醒我  "))
+        XCTAssertTrue(chat.isUnsentVoice)
+        XCTAssertEqual(chat.voiceQuote, "提醒我")
+        XCTAssertFalse(chat.offerUnsentVoice("Replacement"))
+        XCTAssertEqual(chat.entries.map(\.id), initial)
+        XCTAssertFalse(chat.running)
+        XCTAssertNil(chat.localTodayReply)
+        XCTAssertTrue(chat.sendLocalToday("今天有哪些待办"))
+        XCTAssertEqual(chat.voiceQuote, "提醒我")
+        chat.clearLocalTodayReply()
+        chat.appendVoice([VoiceLine(role: .you, text: "今晚开会")], started: Date())
+        XCTAssertTrue(chat.isUnsentVoice)
+        XCTAssertEqual(chat.voiceQuote, "提醒我")
+        XCTAssertNil(chat.voiceTodoTitle)
+        chat.dismissVoiceQuote()
+        XCTAssertFalse(chat.isUnsentVoice)
+        chat.appendVoice([VoiceLine(role: .you, text: "A question"),
+                          VoiceLine(role: .note, text: "Disconnected")], started: Date())
+        XCTAssertNotNil(chat.voiceQuote)
+        XCTAssertFalse(chat.canRetry)
+        let visible = chat.entries
+        chat.retry()
+        XCTAssertEqual(chat.entries, visible)
+        XCTAssertFalse(chat.running)
+        chat.newConversation()
+        XCTAssertNil(chat.voiceQuote)
+        XCTAssertNotEqual(model.voice.currentConversation?(), original)
     }
 
     @MainActor

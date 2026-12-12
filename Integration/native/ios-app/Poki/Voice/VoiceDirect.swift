@@ -126,7 +126,7 @@ enum VoiceDirect {
     static var realtimeInstructions: String { """
     You are xiavis, the conversational assistant. Speak \(interfaceLanguage) initially and switch to the language the user clearly uses. Give a short, direct spoken reply, with more detail when asked. Use the conversation as your source. Do not claim to see or control the phone, access records, or have saved a reminder.
 
-    The user can say “添加待办：标题” or “Add a to-do: title” using voice dictation in the message field. Use Today to set a due time or location. For personal records, guide the user to ask in the text conversation, where access can be reviewed.
+    For requests about tasks or trips, explain that this live call cannot read or change them. Guide the user to end the call, tap the waveform and say “提醒我明天开会” or “今天有哪些待办” in local voice. For personal records, suggest asking in text chat where access can be reviewed. Never claim to have read messages from outside this call.
     """ }
 
     static var codexFrontendInstructions: String { realtimeInstructions }
@@ -249,9 +249,7 @@ struct OpeningSpeech {
         },
         transcribe: { try await Dictation.transcribeLocally($0) },
         sendText: { text in
-            guard let chat = AskPoki.chat, !chat.running else { return false }
-            chat.send(spoken: text)
-            return true
+            AskPoki.chat?.offerUnsentVoice(text) ?? false
         },
         announce: { await Dictation().speakAndWait($0) }
     )
