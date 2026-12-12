@@ -82,22 +82,27 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
 
     static let chatApps: Set<String> = ["com.tencent.xin", "vn.com.vng.zingalo"]
 
-    private static let meal = #"一起吃饭|约(?:个|你|上你)?饭|聚餐|吃[早午晚]?饭|吃(?:早餐|午餐|晚餐)|(?:ăn|đi ăn)\s+(?:cơm|sáng|trưa|tối)|dùng bữa"#
-    private static let meeting = #"碰面|见个面|见面|会面|开会|面谈|gặp(?: mặt| nhau| bạn)?|hẹn(?: gặp)?|họp"#
+    private static let approximateTime = #"左右|前后|大约|大概|差不多|(?:khoảng|tầm|chừng)\s+|[0-9一二两三四五六七八九十]\s*(?:到|至|或|~|–|—)\s*[0-9一二两三四五六七八九十]"#
+    private static let yesNoQuestion = #"([要能想去吃约开见])不\1"#
+
+    private static let meal = #"一起吃饭|约(?:个|你|上你)?饭|聚餐|吃[早午晚]?[饭飯]|吃(?:早餐|午餐|晚餐)|食飯|(?<!\p{L})(?:đi\s+ăn|ăn\s+(?:cơm|sáng|trưa|tối)|dùng bữa)(?!\p{L})"#
+    private static let meeting = #"碰面|见个面|见面|会面|开会|面谈|(?<!\p{L})(?:gặp|hẹn|họp)(?!\p{L})"#
     private static let settled = #"就这么定|就这样定|已经约好|已约好|已经确认|已确认|时间地点都定了|说好了|已经定好|已经订好|约好了|定好了|đã chốt|đã hẹn|đã thống nhất|thống nhất rồi"#
-    private static let unsettled = #"(?<!已)(?:暂定|待定|待确认)|还没(?:确定|定好|确认)|没(?:有)?(?:确认|约好|定好)|不确定|可能|或者|改期|改到|推迟|取消|不过去了|不去了|几点|哪天|哪里|要不要|能不能|行不行|可以吗|可以么|[吗嘛么][？?]?$|chưa chốt|chưa xác nhận|hủy|huỷ|dời|đổi (?:lịch|giờ|sang)|hay là|được không|(?:không|nhé)\s*[?？]?$"#
+    private static let unsettled = #"[?？]|暂定|待定|待确认|还没说好|还没约好|没(?:有)?说好|未确认|chưa hẹn|还没(?:确定|定好|确认)|没(?:有)?(?:确认|约好|定好)|不确定|可能|或者|改期|改到|推迟|取消|不过去了|不去了|几点|哪天|哪里|要不要|能不能|行不行|可以吗|可以么|[吗嘛么][？?]?$|chưa chốt|chưa xác nhận|hủy|huỷ|dời|đổi (?:lịch|giờ|sang)|hay là|được không|(?:không|nhé)\s*[?？]?$"#
     private static let invalid = #"取消|不过去了|不去了|不见了|不约了|改期|改到|推迟|已结束|hủy|huỷ|không đi|dời|đổi (?:lịch|giờ|sang)"#
-    private static let explicitDay = #"(?<![A-Za-z\d/])(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})(?![\d/])|(?:(\d{4})年)?\s*(\d{1,2})月\s*(\d{1,2})[日号]|(?:ngày\s+)?(\d{1,2})\s*tháng\s*(\d{1,2})(?:\s*năm\s*(\d{4}))?"#
-    private static let relativeDay = #"今天|今晚|明天|明晚|后天|後天|hôm nay|tối nay|ngày mai|tối mai|ngày kia"#
-    private static let weekday = #"(?:星期|礼拜|禮拜|周|週)([一二三四五六日天])|\bthứ\s+(hai|ba|tư|năm|sáu|bảy)\b|\b(chủ nhật)\b"#
-    private static let period = #"凌晨|早上|上午|中午|下午|傍晚|晚上|今晚|明晚|(?<!\p{L})(?:buổi\s+)?(?:sáng|trưa|chiều|tối)(?!\p{L})"#
-    private static let clock = #"(?<![\d/A-Za-z])([0-9]{1,2}|[零〇一二两兩三四五六七八九十]{1,3})\s*(?:([:：])\s*([0-9]{2})(?!\d)|(?:点|點|时|時|giờ|h)\s*([0-9]{1,2}|半)?(?:\s*分)?)(?![\d/])"#
-    private static let placeStart = #"地\s*点\s*(?:[：:]|是|为)?\s*|餐厅\s*[：:]\s*|在\s*|去\s*|(?<!\p{L})(?:địa điểm\s*(?:[：:]|là)?\s*|(?:ở|tại)\s+)"#
+    private static let declined = #"(?:(?:不|没)(?:能|想|再|去|打算|方便|法)?|别|不要|无法|不能去)(?:一起)?(?:吃|食飯|聚餐|约饭|见面|碰面|开会|赴约)|去不了|来不了|改天再|已(?:经)?吃过|吃完饭了|(?<!\p{L})(?:không|đừng)(?:\s+(?:thể|muốn|cần))?\s+(?:đi|ăn|gặp|hẹn|họp|đến)(?!\p{L})|đã ăn xong"#
+    private static let explicitDay = #"(?<![A-Za-z\d/])(?:(\d{4})[-/.])?(\d{1,2})[-/.](\d{1,2})(?![\d/])|(?:(\d{4})年)?\s*(\d{1,2})月\s*(\d{1,2})[日号]|(?:ngày\s+)?(\d{1,2})\s*tháng\s*(\d{1,2})(?:\s*năm\s*(\d{4}))?|(?<![\d/])(\d{1,2})/(\d{1,2})/(\d{4})(?![\d/])"#
+    private static let relativeDay = #"今天|今晚|今早|明天|明晚|明早|大后天|大後天|后天|後天|(?<!\p{L})(?:hôm nay|(?:sáng|trưa|chiều|tối) (?:nay|mai)|ngày (?:mai|kia|mốt))(?!\p{L})"#
+    private static let weekday = #"(?:下下?|上上?|本|这|這)?(?:星期|礼拜|禮拜|周|週)([一二三四五六日天])|\b(?:thứ\s+(hai|ba|tư|năm|sáu|bảy)|(chủ nhật))(?:\s+tuần (?:sau|tới|này|trước))?\b"#
+    private static let period = #"凌晨|早上|上午|中午|下午|傍晚|晚上|今晚|明晚|今早|明早|(?<!\p{L})(?:buổi\s+)?(?:sáng|trưa|chiều|tối)(?!\p{L})"#
+    private static let clock = #"(?<![\d/A-Za-z])([0-9]{1,2}|[零〇一二两兩三四五六七八九十]{1,3})\s*(?:([:：])\s*([0-9]{2})(?!\d)|(?:点|點|时|時|giờ|h)(?![A-Za-z])(?:\s*(半|[一三]刻|rưỡi|[0-9]{1,2}|[零〇一二两兩三四五六七八九十]{1,3}(?=分))(?:\s*(?:分|phút))?)?)(?![\d/])"#
+    private static let placeStart = #"地\s*点\s*(?:[：:]|是|为)?\s*|餐厅\s*[：:]\s*|(?<!现)在\s*|去\s*|(?<!\p{L})(?:địa điểm\s*(?:[：:]|là)?\s*|(?:ở|tại)\s+)"#
     private static let addressStart = #"地址\s*(?:[：:]|是|为)\s*|(?<!\p{L})địa chỉ\s*(?:[：:]|là)\s*"#
-    private static let placeEnd = #"[\n，,。！？!?；;]|(?:一起)?吃[早午晚]?[饭飯]|吃(?:早餐|午餐|晚餐)|见面|碰面|集合|等你|吧\s*$|行吗|可以吗|好吗|可以么|\s+(?:ăn\s+(?:cơm|sáng|trưa|tối)|gặp|nhé|nha|được không|đã chốt)\b|就这么定|就这样定|已经约好|已约好|已经确认|已确认|(?:时间|地点|地址)\s*[：:]|\s+(?:địa điểm|địa chỉ|thời gian)\s*[：:]"#
+    private static let placeEnd = #"[\n，,。！？!?；;]|(?:一起)?吃[早午晚]?[饭飯]|吃(?:早餐|午餐|晚餐)|食飯|见面|碰面|集合|等你|吧\s*$|行吗|可以吗|好吗|可以么|\s+(?:ăn\s+(?:cơm|sáng|trưa|tối)|đi ăn|gặp|lúc|vào|nhé|nha|được không|đã chốt)\b|就这么定|就这样定|已经约好|已约好|已经确认|已确认|(?:时间|地点|地址)\s*[：:]|\s+(?:địa điểm|địa chỉ|thời gian)\s*[：:]"#
 
     static func mayContainInvite(in text: String) -> Bool {
-        has(meal, in: text) || has(meeting, in: text)
+        let normalized = text.precomposedStringWithCanonicalMapping
+        return has(meal, in: normalized) || has(meeting, in: normalized)
     }
 
     struct Summary: Equatable, Sendable {
@@ -134,6 +139,20 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
         let text = statedTimeText(day: day.text, clock: clock?.text ?? phrase ?? "", leadingPeriod: clock?.leadingPeriod ?? phrase)
         return (day.date.map { calendar.startOfDay(for: $0) } ?? (phrase == nil ? nil : calendar.startOfDay(for: now)),
                 text.isEmpty ? nil : text)
+    }
+
+    /// Only used after the owner chooses to read the title. Do not infer a date
+    /// from a clock alone or turn an approximate time into a scheduled alert.
+    static func manualDueDate(in title: String, now: Date = .now, calendar: Calendar = .current) -> Date? {
+        let text = title.precomposedStringWithCanonicalMapping.folding(options: .widthInsensitive, locale: nil)
+        let day = statedDay(in: text, anchor: now, reliableRelativeDate: true, calendar: calendar)
+        guard !day.invalid, let date = day.date,
+              !has(invalid, in: text), !has(declined, in: text), !has(unsettled, in: text), !has(yesNoQuestion, in: text),
+              !has(approximateTime, in: text),
+              let clock = statedClock(in: text), let hour = clock.hour,
+              let due = exactDate(on: date, hour: hour, minute: clock.minute, calendar: calendar),
+              due > now else { return nil }
+        return due
     }
 
     static func read(_ entry: HistoryEntry, now: Date, calendar: Calendar = .current) -> [Self] {
@@ -192,29 +211,39 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
                                  reliableRelativeDate: Bool, calendar: Calendar) -> [Observed] {
         let text = String(rawText.prefix(8_192)).precomposedStringWithCanonicalMapping.folding(options: .widthInsensitive, locale: nil)
         guard mayContainInvite(in: text), !XiaHistoryPolicy.containsCredentials([title, text]) else { return [] }
-        let screenHasChange = !notification && has(invalid, in: text)
+        let screenHasChange = !notification && (has(invalid, in: text) || has(declined, in: text))
         return messageSegments(text, notification: notification).compactMap { message in
             guard mayContainInvite(in: message), !has(invalid, in: message) else { return nil }
+            // “要不要吃饭” is a proposal. Only remove the repeated question form
+            // for the decline/venue checks, so a separate refusal still wins.
+            let question = has(yesNoQuestion, in: message)
+            let statement = question
+                ? message.replacingOccurrences(of: yesNoQuestion, with: "$1", options: .regularExpression) : message
+            guard !has(declined, in: statement) else { return nil }
             let time = statedClock(in: message)
+            let approximate = has(approximateTime, in: message)
             if time == nil && has(clock, in: message) { return nil } // Multiple or malformed exact times.
             let day = statedDay(in: message, anchor: at, reliableRelativeDate: reliableRelativeDate, calendar: calendar)
             guard !day.invalid else { return nil }
             let phrase = periodPhrase(in: message)
             guard !day.text.isEmpty || time != nil || phrase != nil else { return nil }
             let dueAt = day.date.flatMap { date in
-                guard let time, let hour = time.hour else { return nil as Date? }
+                guard !approximate, let time, let hour = time.hour else { return nil as Date? }
                 return exactDate(on: date, hour: hour, minute: time.minute, calendar: calendar)
             }
             let kind = has(meal, in: message) ? "吃饭" : "见面"
-            let timeText = statedTimeText(day: day.text, clock: time?.text ?? phrase ?? "", leadingPeriod: time?.leadingPeriod ?? phrase)
-            let summary = Summary(kind: kind, place: explicitPlace(in: message), address: explicitAddress(in: message),
+            let stated = statedTimeText(day: day.text, clock: time?.text ?? phrase ?? "", leadingPeriod: time?.leadingPeriod ?? phrase)
+            let timeText = approximate && time != nil ? "约 \(stated)" : stated
+            let summary = Summary(kind: kind, place: explicitPlace(in: statement), address: explicitAddress(in: message),
                                   timeText: timeText, dueAt: dueAt, day: day.date.map { calendar.startOfDay(for: $0) })
-            let accepted = !screenHasChange && !has(unsettled, in: message) && has(settled, in: message)
+            let ambiguousClock = time != nil && (time?.hour == nil || approximate)
+            let accepted = !screenHasChange && !question && !ambiguousClock && !has(unsettled, in: message) && has(settled, in: message)
             let dayHint = day.date ?? statedDay(in: message, anchor: at, reliableRelativeDate: true, calendar: calendar).date
             let period = periodKind(phrase)
             let clockKey = time.map { "\($0.hour ?? $0.statedHour):\($0.minute)" } ?? period?.rawValue ?? normalize(day.text)
             return Observed(summary: summary, dayText: day.text, dayHint: dayHint.map { calendar.startOfDay(for: $0) },
-                            period: period, hour: time?.hour, minute: time?.minute, clockKey: clockKey, accepted: accepted)
+                            period: period, hour: approximate ? nil : time?.hour, minute: approximate ? nil : time?.minute,
+                            clockKey: clockKey, accepted: accepted)
         }
     }
 
@@ -261,14 +290,18 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
         return first
     }
 
-    private static func periodPhrase(in text: String) -> String? {
-        let options = matches(period, in: text).compactMap { match -> String? in
+    private static func periodPhrases(in text: String) -> [String] {
+        matches(period, in: text).compactMap { match -> String? in
             guard let range = Range(match.range, in: text) else { return nil }
             let before = String(text[..<range.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             // Vietnamese "ăn tối" describes dinner. A separate "tối nay" is a stated time.
             guard before != "ăn", !before.hasSuffix(" ăn") else { return nil }
             return String(text[range])
         }
+    }
+
+    private static func periodPhrase(in text: String) -> String? {
+        let options = periodPhrases(in: text)
         guard let first = options.first, options.allSatisfy({ periodKind($0) == periodKind(first) }) else { return nil }
         return first
     }
@@ -276,7 +309,7 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
     private static func periodKind(_ value: String?) -> Period? {
         guard let value = value?.lowercased() else { return nil }
         if value.contains("凌晨") { return .overnight }
-        if ["早上", "上午", "sáng"].contains(where: { value.contains($0) }) { return .morning }
+        if ["早上", "上午", "今早", "明早", "sáng"].contains(where: { value.contains($0) }) { return .morning }
         if ["中午", "trưa"].contains(where: { value.contains($0) }) { return .noon }
         if ["下午", "chiều"].contains(where: { value.contains($0) }) { return .afternoon }
         if ["傍晚", "晚上", "今晚", "明晚", "tối"].contains(where: { value.contains($0) }) { return .evening }
@@ -296,30 +329,35 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
     }
 
     private static func statedClock(in text: String) -> (hour: Int?, statedHour: Int, minute: Int, text: String, leadingPeriod: String?)? {
-        let readings = matches(clock, in: text).compactMap { match -> (Int?, Int, Int, String, String?)? in
+        let clocks = matches(clock, in: text)
+        guard !clocks.isEmpty else { return nil }
+        let periods = periodPhrases(in: text)
+        let before = periods.first
+        guard periods.allSatisfy({ periodKind($0) == periodKind(before) }) else { return nil }
+        let readings = clocks.compactMap { match -> (Int?, Int, Int, String, String?)? in
             guard let range = Range(match.range, in: text), let raw = group(match, 1, in: text), let hour = number(raw), (0...23).contains(hour) else { return nil }
-            let minuteText = group(match, 3, in: text) ?? group(match, 4, in: text)
-            let minute = minuteText == "半" ? 30 : minuteText.flatMap(Int.init) ?? 0
-            guard (0...59).contains(minute) else { return nil }
-            let prefix = String(text[..<range.lowerBound].suffix(12))
-            let suffix = String(text[range.upperBound...].prefix(9))
-            let before = matches(period, in: prefix).last.flatMap { Range($0.range, in: prefix).map { String(prefix[$0]) } }
-            let after = matches(#"^\s*(?:sáng|trưa|chiều|tối)(?!\p{L})"#, in: suffix).first
-                .flatMap { Range($0.range, in: suffix).map { String(suffix[$0]).trimmingCharacters(in: .whitespaces) } }
-            let period = (after ?? before)?.lowercased()
-            let afternoon = period.map { part in ["下午", "傍晚", "晚上", "今晚", "明晚", "chiều", "tối"].contains { part.contains($0) } } ?? false
-            let morning = period.map { part in ["凌晨", "早上", "上午", "sáng"].contains { part.contains($0) } } ?? false
-            let noon = period.map { part in ["中午", "trưa"].contains { part.contains($0) } } ?? false
+            let minuteText = (group(match, 3, in: text) ?? group(match, 4, in: text) ?? "0").lowercased()
+            let fractions = ["半": 30, "一刻": 15, "三刻": 45, "rưỡi": 30]
+            guard let minute = fractions[minuteText] ?? number(minuteText), (0...59).contains(minute) else { return nil }
+            let part = periodKind(before)
             let definite = hour > 12 || hour == 0 || raw.hasPrefix("0") || group(match, 2, in: text) != nil && raw.count == 2
-            var resolved: Int?
-            if afternoon, (1...12).contains(hour) { resolved = hour % 12 + 12 }
-            else if morning, (1...12).contains(hour) { resolved = hour % 12 }
-            else if noon, hour == 12 || hour == 1 { resolved = hour == 12 ? 12 : 13 }
-            else if definite, !morning { resolved = hour }
-            let phrase = [before, String(text[range]), after].compactMap { $0 }.joined(separator: " ")
+            let resolved: Int?
+            if let part {
+                // Inconsistent clocks such as “晚上12点” must not set a noon reminder.
+                let candidate: Int
+                switch part {
+                case .afternoon, .evening, .noon: candidate = (1...11).contains(hour) && !part.contains(hour) ? hour + 12 : hour
+                case .morning, .overnight: candidate = hour == 12 ? 0 : hour
+                }
+                resolved = part.contains(candidate) ? candidate : nil
+            } else {
+                resolved = definite ? hour : nil
+            }
+            let phrase = [before, String(text[range])].compactMap { $0 }.joined(separator: " ")
             return (resolved, hour, minute, phrase, before)
         }
-        guard let first = readings.first, readings.allSatisfy({ $0.0 == first.0 && $0.1 == first.1 && $0.2 == first.2 }) else { return nil }
+        guard readings.count == clocks.count, let first = readings.first,
+              readings.allSatisfy({ $0.0 == first.0 && $0.1 == first.1 && $0.2 == first.2 }) else { return nil }
         return first
     }
 
@@ -339,6 +377,11 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
                 let slashDate = parsedYear == nil && text[range].contains("/")
                 parsedMonth = slashDate ? second : first
                 parsedDay = slashDate ? first : second
+            } else if let year = group(match, 12, in: text).flatMap(Int.init) {
+                // Full Vietnamese dates use day/month/year, unlike ISO year-month-day.
+                parsedYear = year
+                parsedMonth = group(match, 11, in: text).flatMap(Int.init)
+                parsedDay = group(match, 10, in: text).flatMap(Int.init)
             } else {
                 parsedYear = (group(match, 4, in: text) ?? group(match, 9, in: text)).flatMap(Int.init)
                 parsedMonth = (group(match, 5, in: text) ?? group(match, 8, in: text)).flatMap(Int.init)
@@ -363,16 +406,28 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
 
         if let phrase = relative.first {
             let word = phrase.lowercased()
-            let tomorrow = ["明天", "明晚", "ngày mai", "tối mai"]
-            let dayAfter = ["后天", "後天", "ngày kia"]
-            let offset = tomorrow.contains(word) ? 1 : dayAfter.contains(word) ? 2 : 0
+            let offset: Int
+            switch word {
+            case "明天", "明晚", "明早", "ngày mai", "sáng mai", "trưa mai", "chiều mai", "tối mai": offset = 1
+            case "后天", "後天", "ngày kia", "ngày mốt": offset = 2
+            case "大后天", "大後天": offset = 3
+            default: offset = 0
+            }
             let date = reliableRelativeDate ? calendar.date(byAdding: .day, value: offset, to: anchor) : nil
             if let date, let explicitWeekday = weekdays.first.flatMap({ weekdayValue($0, in: text) }),
                calendar.component(.weekday, from: date) != explicitWeekday { return (nil, "", true) }
             return (date, phrase, false)
         }
         if let match = weekdays.first, let range = Range(match.range, in: text), let target = weekdayValue(match, in: text) {
-            let elapsed = (target - calendar.component(.weekday, from: anchor) + 7) % 7
+            let phrase = String(text[range]).lowercased()
+            guard !phrase.hasPrefix("上"), !phrase.hasSuffix("tuần trước") else { return (nil, "", true) }
+            // Both “下周” and “tuần sau” mean next calendar week, starting Monday.
+            let distance = (target + 5) % 7 - (calendar.component(.weekday, from: anchor) + 5) % 7
+            let elapsed: Int
+            if phrase.hasPrefix("下下") { elapsed = distance + 14 }
+            else if phrase.hasPrefix("下") || phrase.hasSuffix("tuần sau") || phrase.hasSuffix("tuần tới") { elapsed = distance + 7 }
+            else if phrase.hasPrefix("本") || phrase.hasPrefix("这") || phrase.hasPrefix("這") || phrase.hasSuffix("tuần này") { elapsed = distance }
+            else { elapsed = (distance + 7) % 7 }
             let date = reliableRelativeDate ? calendar.date(byAdding: .day, value: elapsed, to: anchor) : nil
             return (date, String(text[range]), false)
         }
@@ -396,10 +451,9 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
     private static func displayName(_ entry: HistoryEntry, isNotification: Bool) -> String? {
         let candidates: [String?] = isNotification
             ? [entry.notification?.conversation, entry.notification?.sender, entry.title] : [entry.title]
-        let appLabels = ["zalo", "wechat", "weixin", "微信", "聊天", "chat", "消息", "tin nhắn"]
         for case let raw? in candidates {
             let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            if (1...32).contains(value.count), !appLabels.contains(value.lowercased()),
+            if (1...32).contains(value.count), !XiaChatBoundary.isGenericTitle(value),
                !mayContainInvite(in: value), !has(clock, in: value) { return value }
         }
         return nil

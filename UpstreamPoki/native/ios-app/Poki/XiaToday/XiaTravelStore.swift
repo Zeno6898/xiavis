@@ -222,18 +222,23 @@ final class XiaTravelStore {
         try save(load().filter { $0.id != id })
     }
 
-    func recordArrival(placeID: UUID, observedAt: Date) throws -> [(UUID, XiaTravelPlan.Phase)] {
-        // A saved, owner-confirmed ticket carries only the displayed fields. Use those fields to
-        // match a region while locked without reopening the protected screen-history database.
-        var next = try load()
-        var alerts: [(UUID, XiaTravelPlan.Phase)] = []
-        for index in next.indices where next[index].ticket.sourceAllowed {
-            guard let phase = next[index].eligiblePhase(at: placeID, observedAt: observedAt) else { continue }
-            next[index].record(phase, at: observedAt)
-            alerts.append((next[index].id, phase))
+    // A disabled notification permission or a failed OS request must not consume an arrival.
+    func arrivalCandidates(placeID: UUID, observedAt: Date) throws -> [(UUID, XiaTravelPlan.Phase)] {
+        try load().compactMap { plan in
+            guard plan.ticket.sourceAllowed,
+                  let phase = plan.eligiblePhase(at: placeID, observedAt: observedAt) else { return nil }
+            return (plan.id, phase)
         }
-        if !alerts.isEmpty { try save(next) }
-        return alerts
+    }
+
+    func acceptArrival(id: UUID, phase: XiaTravelPlan.Phase, placeID: UUID, observedAt: Date) throws -> Bool {
+        var next = try load()
+        guard let index = next.firstIndex(where: { $0.id == id }),
+              next[index].ticket.sourceAllowed,
+              next[index].eligiblePhase(at: placeID, observedAt: observedAt) == phase else { return false }
+        next[index].record(phase, at: observedAt)
+        try save(next)
+        return true
     }
 
     func sourceAvailable(_ ticket: XiaTravelTicket) async -> Bool {

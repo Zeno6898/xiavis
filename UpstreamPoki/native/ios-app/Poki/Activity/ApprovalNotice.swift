@@ -60,17 +60,18 @@ enum ApprovalNotice {
     }
 }
 
-/// Keep a travel notice tap until an active scene can open the saved itinerary.
+/// Keep one local notice tap until the scene becomes active, including cold starts.
 @MainActor
 @Observable
-final class XiavisTravelEntry {
-    static let shared = XiavisTravelEntry()
+final class XiavisNoticeEntry {
+    static let shared = XiavisNoticeEntry()
 
-    private(set) var pending: UUID?
+    enum Destination: Equatable { case travel(UUID), todo(UUID), connection }
+    private(set) var pending: Destination?
 
-    func open(_ planID: UUID) { pending = planID }
+    func open(_ target: Destination) { pending = target }
 
-    func take() -> UUID? {
+    func take() -> Destination? {
         defer { pending = nil }
         return pending
     }
@@ -85,10 +86,14 @@ final class ApprovalNoticeDelegate: NSObject, UNUserNotificationCenterDelegate, 
         let userInfo = response.notification.request.content.userInfo
         let id = userInfo["approval"] as? String
         let travelPlan = (userInfo[XiaTodayLifecycle.travelPlanNotificationKey] as? String).flatMap(UUID.init(uuidString:))
+        let task = XiaTodayLifecycle.reminderItemID(response.notification.request.identifier)
+        let connection = (userInfo["poki_link"] as? String) == "xiaminger://connection"
         let action = response.actionIdentifier
         DispatchQueue.main.async {
-            if action == UNNotificationDefaultActionIdentifier, let travelPlan {
-                XiavisTravelEntry.shared.open(travelPlan)
+            if action == UNNotificationDefaultActionIdentifier {
+                if let travelPlan { XiavisNoticeEntry.shared.open(.travel(travelPlan)) }
+                else if let task { XiavisNoticeEntry.shared.open(.todo(task)) }
+                else if connection { XiavisNoticeEntry.shared.open(.connection) }
                 completionHandler()
                 return
             }

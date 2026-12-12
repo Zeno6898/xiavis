@@ -66,8 +66,11 @@ enum XiaRemoteTodos {
         let calendar = Calendar.current
         let tomorrow = calendar.dateInterval(of: .day, for: now)?.end ?? now
         let items = store.items.filter { item in
-            if item.invitationID != nil {
-                guard let source = item.evidence, XiaInvitationRefresh.sourceAllowed(source, forExternalRead: true) else { return false }
+            if item.invitationID != nil, item.evidence == nil { return false }
+            // A task may refer to a screen and a subsequent notification. Recheck both.
+            for source in [item.evidence, item.refinementEvidence].compactMap({ $0 }) {
+                guard XiaInvitationRefresh.collectionAllowed(source), XiaHistoryMCP.summaryRevision() != nil,
+                      XiaHistoryPolicy.allows(.summary, app: source.record.app) else { return false }
             }
             if let ended = item.completedAt { return calendar.isDate(ended, inSameDayAs: now) }
             return item.placementDate.map { $0 < tomorrow } ?? true

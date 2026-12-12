@@ -14,7 +14,7 @@ struct XiaTravelTicketPicker: View {
             List {
                 if places.isEmpty {
                     Section {
-                        Text("先命名一个车站或机场，并在现场为该地点开启行程到达检测。")
+                        Text("返回「地点」命名车站或机场，点地点右侧的菜单，在地图上选择位置或在现场开启到达检测。")
                             .foregroundStyle(.secondary)
                     }
                 } else if !loaded {

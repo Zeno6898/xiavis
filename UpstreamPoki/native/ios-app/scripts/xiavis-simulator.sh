@@ -34,31 +34,40 @@ fi
 native/codex-voice/build.sh build aarch64-apple-ios-sim
 printf 'libraries=true\n' >> "$GITHUB_OUTPUT"
 
-# Compile only xiavis's focused suites. Other legacy Poki tests still target upstream-only services.
+# Compile only xiavis's focused suites. Select them once so new tests cannot
+# disappear behind a second, stale xcodebuild -only-testing list.
 python3 - <<'PYCODE'
+import json
 from pathlib import Path
+import subprocess
+import tempfile
 
 project = Path("native/ios-app/project-base.yml")
 text = project.read_text(encoding="utf-8")
-sources = {
-    "sources: [PokiTests]": (
-        "sources: [PokiTests/ProbeTests.swift, PokiTests/LoopbackMonitorTests.swift, "
-        "PokiTests/XiaTravelTests.swift, PokiTests/XiaInvitationTests.swift, "
-        "PokiTests/XiaOriginalAccessTests.swift, "
-        "PokiTests/XiaHistoryIntegrationTests.swift, "
-        "PokiTests/HistoryTunnelWaitTests.swift, "
-        "PokiTests/HistoryAppNameLookupTests.swift, "
-        "PokiTests/IsolatedTestStorage.swift, PokiTests/XiaRelayStatusTests.swift]"
-    ),
-    "sources: [PokiUITests]": "sources: [PokiUITests/XiavisTodayNavigationUITests.swift, PokiUITests/XiaTodayDetailsUITests.swift]",
-}
-for old, new in sources.items():
+for target in ("PokiTests", "PokiUITests"):
+    directory = project.parent / target
+    files = sorted(directory.rglob("Xia*Tests.swift"))
+    if not files:
+        raise SystemExit(f"No xiavis tests found in {directory}")
+    if target == "PokiTests":
+        files.extend(directory / name for name in (
+            "ProbeTests.swift", "LoopbackMonitorTests.swift", "HistoryTunnelWaitTests.swift",
+            "HistoryAppNameLookupTests.swift", "IsolatedTestStorage.swift",
+        ))
+    names = [str(path.relative_to(project.parent)) for path in files]
+    old = f"sources: [{target}]"
     if text.count(old) != 1:
         raise SystemExit("Could not select xiavis's focused test sources: " + old)
-    text = text.replace(old, new)
-project.write_text(text, encoding="utf-8")
+    text = text.replace(old, "sources: " + json.dumps(names))
+    print(f"{target}: {', '.join(names)}", flush=True)
+# Keep the tracked spec unchanged, also when a build fails.
+if text.count("\nname: Poki\n") != 1:
+    raise SystemExit("Unexpected xiavis base project")
+with tempfile.NamedTemporaryFile(mode="w", suffix=".yml", dir=project.parent) as spec:
+    spec.write(text.replace("\nname: Poki\n", "\nname: PokiExternal\n"))
+    spec.flush()
+    subprocess.run(["xcodegen", "generate", "--spec", spec.name], check=True)
 PYCODE
-xcodegen generate --spec native/ios-app/project-external.yml
 
 device=$(xcrun simctl create "xiavis smoke test" "$device_type" "$runtime")
 cleanup() {
@@ -87,13 +96,9 @@ xcodebuild test \
   -project native/ios-app/PokiExternal.xcodeproj -scheme Poki -configuration Debug \
   -destination "id=$device" -derivedDataPath "$build_dir" \
   -parallel-testing-enabled NO \
-  -only-testing:PokiTests/ProbeTests -only-testing:PokiTests/LoopbackMonitorTests -only-testing:PokiTests/XiaTravelTests \
-  -only-testing:PokiTests/XiaInvitationTests -only-testing:PokiTests/XiaRelayStatusTests \
-  -only-testing:PokiTests/XiaOriginalAccessTests \
-  -only-testing:PokiTests/XiaHistoryIntegrationTests \
-  -only-testing:PokiTests/HistoryTunnelWaitTests \
-  -only-testing:PokiTests/HistoryAppNameLookupTests \
-  -only-testing:PokiUITests/XiavisTodayNavigationUITests -only-testing:PokiUITests/XiaTodayDetailsUITests \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
   POKI_BUNDLE_ID="$XIA_BUNDLE_ID" POKI_APP_GROUP="$XIA_APP_GROUP"
+if [[ "${XIAVIS_SIM_ONLY:-false}" != true ]]; then
+  printf 'Duo simulator: focused unit and UI tests passed (%s)\n' "$runtime" >> "$RUNNER_TEMP/xia-senses-artifacts/BUILD.txt"
+fi

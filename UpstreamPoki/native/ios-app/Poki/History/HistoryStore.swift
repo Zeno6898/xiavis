@@ -171,51 +171,80 @@ final class HistoryStore: @unchecked Sendable {
     }
 
     private static func entry(_ statement: OpaquePointer) -> HistoryEntry {
+        entry(statement, text: string(statement, 4))
+    }
+
+    private static func entry(_ statement: OpaquePointer, text: String) -> HistoryEntry {
         let metadata = string(statement, 6)
         let notification = metadata.isEmpty ? nil : try? JSONDecoder().decode(XiaNotificationMetadata.self, from: Data(metadata.utf8))
         return HistoryEntry(id: sqlite3_column_int64(statement, 0), at: Date(timeIntervalSince1970: sqlite3_column_double(statement, 1)),
-                            app: string(statement, 2), title: string(statement, 3), text: string(statement, 4),
+                            app: string(statement, 2), title: string(statement, 3), text: text,
                             source: string(statement, 5), notification: notification)
     }
 
     // MARK: Writing
 
     /// `tree` is the launcher's compact tree as JSON; it is kept compressed.
-    func add(at: Date, app: String, title: String, text: String, tree: Data? = nil) {
+    /// Only publish a save after SQLite accepts it. The owner may stop capture while this
+    /// work is queued or while a large accessibility tree is being compressed.
+    func add(at: Date, app: String, title: String, text: String, tree: Data? = nil,
+             canWrite: @escaping @Sendable () -> Bool = { true }, onSaved: (@Sendable () -> Void)? = nil) {
         queue.async {
+            guard canWrite() else { return }
             let packed = tree.flatMap { try? ($0 as NSData).compressed(using: .zlib) as Data }
             let facts = Self.encoded(Self.facts(at: at, app: app, title: title, text: text)) ?? ""
-            if self.run("INSERT INTO entries (at, app, title, text, tree, xia_facts) VALUES (?, ?, ?, ?, ?, ?)",
-                        [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .text(facts)]) {
-                self.invitationRecordKept(app, text)
-            }
+            guard canWrite(),
+                  self.run("INSERT INTO entries (at, app, title, text, tree, xia_facts) VALUES (?, ?, ?, ?, ?, ?)",
+                           [.real(at.timeIntervalSince1970), .text(app), .text(title), .text(text), .blob(packed), .text(facts)])
+            else { return }
+            onSaved?()
+            self.invitationRecordKept(app, text)
         }
     }
 
     func addNotification(_ receipt: XiaNotification) async -> Bool {
-        let kept = await fetch {
+        await fetch {
             guard XiaHistoryPolicy.allows(.notification, app: receipt.app) else { return false }
             let metadata = XiaNotificationMetadata(subtitle: receipt.subtitle, sender: receipt.sender,
                                                    conversation: receipt.conversation, timeBasis: receipt.timeBasis,
                                                    preview: receipt.preview)
             let facts = Self.facts(at: receipt.at, app: receipt.app, title: receipt.title ?? "", text: receipt.body ?? "",
                                    subtitle: receipt.subtitle, notificationTime: receipt.timeBasis)
-            guard let meta = Self.encoded(metadata), let index = Self.encoded(facts) else { return false }
-            return self.run("""
+            guard let meta = Self.encoded(metadata), let index = Self.encoded(facts),
+                  XiaHistoryPolicy.allows(.notification, app: receipt.app) else { return false }
+            let kept = self.run("""
                 INSERT INTO entries (at, app, title, text, source, notification_key, notification_meta, xia_facts, notification_preview)
                 VALUES (?, ?, ?, ?, 'notification', ?, ?, ?, ?) ON CONFLICT(notification_key) DO NOTHING
                 """, [.real(receipt.at.timeIntervalSince1970), .text(receipt.app), .text(receipt.title ?? ""),
                       .text(receipt.body ?? ""), .text(receipt.id.uuidString), .text(meta), .text(index),
                       .integer(receipt.preview ? 1 : 0)])
+            // A duplicate UUID is acknowledged so the inbox can retire the file, but it did
+            // not create a new source and must not schedule another extraction.
+            if kept, let db = self.db, sqlite3_changes(db) > 0 {
+                self.invitationRecordKept(receipt.app, receipt.body ?? "")
+            }
+            return kept
         }
-        if kept { invitationRecordKept(receipt.app, receipt.body ?? "") }
-        return kept
+    }
+
+    /// Keep one contiguous set of complete lines. Chat windows tend to put the newest
+    /// message last. Never attach an address from the tail to an invitation at the top.
+    /// SQLite substr() counts Unicode scalars, so use the same boundary for indexing.
+    private static func invitationText(_ text: String, head: String? = nil) -> String {
+        let tail = text.unicodeScalars.suffix(8_193)
+        guard tail.count > 8_192 else { return text }
+        let suffix = String(String.UnicodeScalarView(tail))
+        let recent = String(suffix.drop(while: { !$0.isNewline }).dropFirst())
+        if XiaInvitation.mayContainInvite(in: recent) { return recent }
+        let first = String(String.UnicodeScalarView((head ?? text).unicodeScalars.prefix(8_193)))
+        guard let newline = first.lastIndex(where: \.isNewline) else { return "" }
+        return String(first[..<newline])
     }
 
     private static func facts(at: Date, app: String, title: String, text: String, subtitle: String? = nil,
                               notificationTime: XiaNotification.TimeBasis? = nil) -> XiaHistoryFacts {
         let invitations = XiaInvitation.chatApps.contains(app.lowercased())
-            ? XiaInvitation.summaries(title: title, text: text, observedAt: at, fromNotification: notificationTime != nil,
+            ? XiaInvitation.summaries(title: title, text: invitationText(text), observedAt: at, fromNotification: notificationTime != nil,
                                       reliableRelativeDate: notificationTime == .systemReported)
             : []
         let parts = [title, subtitle, text].compactMap { $0 }
@@ -224,7 +253,7 @@ final class HistoryStore: @unchecked Sendable {
 
     private static func refreshInvitations(app: String, text: String) {
         guard XiaInvitation.chatApps.contains(app.lowercased()),
-              XiaInvitation.mayContainInvite(in: String(text.prefix(8_192))) else { return }
+              XiaInvitation.mayContainInvite(in: invitationText(text)) else { return }
         Task { @MainActor in XiaInvitationRefresh.shared.schedule() }
     }
 
@@ -418,10 +447,36 @@ final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    /// Resolve the exact timestamp shown by chatActivity. A nearby read, or another app's
+    /// simultaneous notification, must never stand in for the item the owner selected.
+    func latestChatEvidence(for app: String, source: String, at date: Date) async -> XiaTodayEvidence? {
+        let id = app.lowercased()
+        guard XiaInvitation.chatApps.contains(id), source == "screen" || source == "notification",
+              date.timeIntervalSince1970.isFinite else { return nil }
+        return await fetch {
+            let timestamp = date.timeIntervalSince1970
+            let matches = self.rows("""
+                SELECT id, app, at FROM entries
+                WHERE lower(app) = ? AND source = ? AND at BETWEEN ? AND ?
+                  AND ((source = 'screen' AND trim(text, char(9,10,13,32)) != '')
+                    OR (source = 'notification' AND (title != '' OR text != '')))
+                ORDER BY id DESC
+                """, [.text(id), .text(source), .real(timestamp - 0.000001), .real(timestamp + 0.000001)]) { statement in
+                (sqlite3_column_int64(statement, 0), Self.string(statement, 1),
+                 Date(timeIntervalSince1970: sqlite3_column_double(statement, 2)))
+            }
+            guard let row = matches.first(where: { $0.2 == date }) else { return nil }
+            return source == "screen" ? .history(entryID: row.0, appBundleID: row.1, at: row.2)
+                : .notification(entryID: row.0, appBundleID: row.1, at: row.2)
+        }
+    }
+
     /// Recent chat evidence, limited to enrolled chat apps and authorized collection sources.
     func invitationEntries(since start: Date, notificationApps: Set<String>, screenApps: Set<String>) async -> [HistoryEntry] {
-        let sources = [("notification", notificationApps), ("screen", screenApps)].filter { !$0.1.isEmpty }
-        guard !sources.isEmpty else { return [] }
+        let sources = [("notification", notificationApps), ("screen", screenApps)].map { kind, apps in
+            (kind, XiaInvitation.chatApps.intersection(apps.map { $0.lowercased() }))
+        }.filter { !$0.1.isEmpty }
+        guard !sources.isEmpty, let revision = HistoryCapture.summaryAccessRevision else { return [] }
         let appClauses = sources.map { _, apps in
             let markers = Array(repeating: "?", count: apps.count).joined(separator: ",")
             return "(source = ? AND lower(app) IN (\(markers)))"
@@ -429,19 +484,52 @@ final class HistoryStore: @unchecked Sendable {
         // Prefer the parser's own index, including Vietnamese case variants and
         // decomposed accents. Keep a text fallback for older unindexed entries.
         let terms = ["吃", "约饭", "约个饭", "约你饭", "约上你饭", "聚餐", "见面", "见个面", "碰面", "会面", "开会", "面谈",
-                     "ăn ", "Ăn ", "ĂN ", "gặp", "Gặp", "GẶP", "hẹn", "Hẹn", "HẸN", "họp", "Họp", "HỌP",
+                     "食飯", "ăn ", "Ăn ", "ĂN ", "đi ăn", "Đi ăn", "ĐI ĂN",
+                     "gặp", "Gặp", "GẶP", "hẹn", "Hẹn", "HẸN", "họp", "Họp", "HỌP",
                      "dùng bữa", "Dùng bữa", "DÙNG BỮA"]
         let termClauses = terms.map { _ in "instr(text, ?) > 0" }.joined(separator: " OR ")
         let values: [Bound] = [.real(start.timeIntervalSince1970)] + sources.flatMap { source, apps in
             [.text(source)] + apps.sorted().map(Bound.text)
         } + terms.map(Bound.text)
         let sql = """
-            SELECT id, at, app, title, substr(text, 1, 8192), source, notification_meta FROM entries
+            SELECT id, at, app, title, substr(text, -8193), source, notification_meta,
+                   CASE WHEN length(text) > 8192 THEN substr(text, 1, 8193) ELSE '' END,
+                   CASE WHEN xia_facts = '' THEN text ELSE NULL END
+            FROM entries
             WHERE at >= ? AND (\(appClauses)) AND text != ''
               AND (instr(xia_facts, '"appointment_type"') > 0 OR \(termClauses))
+              AND (xia_facts != '' OR length(text) <= 65536)
             ORDER BY at DESC, id DESC LIMIT 160
             """
-        return await fetch { self.rows(sql, values, Self.entry) }
+        return await fetch {
+            guard HistoryCapture.summaryAccessRevision == revision else { return [] }
+            let candidates = self.rows(sql, values) { statement -> (HistoryEntry, String?) in
+                let body = Self.invitationText(Self.string(statement, 4), head: Self.string(statement, 7))
+                let legacy = sqlite3_column_type(statement, 8) == SQLITE_NULL ? nil : Self.string(statement, 8)
+                return (Self.entry(statement, text: body), legacy)
+            }
+            return candidates.compactMap { entry, legacy in
+                guard !entry.text.isEmpty, HistoryCapture.summaryAccessRevision == revision else { return nil }
+                guard let legacy else { return entry }
+                // A pre-index screen could appear in Today yet fail confirmation because
+                // xiaEvidence needs a real index. Repair only eligible, still-present sources.
+                let metadata = entry.notification
+                let parts = [entry.title, legacy, metadata?.subtitle, metadata?.sender, metadata?.conversation].compactMap { $0 }
+                guard entry.source == "screen" || metadata != nil,
+                      !XiaHistoryPolicy.containsCredentials(parts), !XiaHistoryPolicy.hasBareCode(legacy) else { return nil }
+                let invitations = XiaInvitation.summaries(title: entry.title, text: entry.text, observedAt: entry.at,
+                                                           fromNotification: entry.source == "notification",
+                                                           reliableRelativeDate: metadata?.timeBasis == .systemReported)
+                // Limit retroactive extraction to invitation fields. Other old content is untouched.
+                guard !invitations.isEmpty else { return nil }
+                let facts = XiaHistoryFacts.extract([], invitations: invitations)
+                guard HistoryCapture.summaryAccessRevision == revision,
+                      let encoded = Self.encoded(facts),
+                      self.run("UPDATE entries SET xia_facts = ? WHERE id = ? AND xia_facts = '' AND text != ''",
+                               [.text(encoded), .integer(entry.id)]) else { return nil }
+                return entry
+            }
+        }
     }
 
     /// Recent ticket evidence from fields the phone owner chose to collect.
@@ -479,16 +567,26 @@ final class HistoryStore: @unchecked Sendable {
         }
     }
 
-    func indexedHistory(from start: Date, to end: Date, before: Int64, apps: Set<String>, query: String, limit: Int) async -> [XiaIndexedHistory] {
+    func indexedHistory(from start: Date, to end: Date, before: Int64, apps: Set<String>, query: String, limit: Int,
+                        onlyWithFacts: Bool = false) async -> [XiaIndexedHistory] {
         guard !apps.isEmpty else { return [] }
         return await fetch {
             let markers = Array(repeating: "?", count: apps.count).joined(separator: ",")
             let values: [Bound] = [.real(start.timeIntervalSince1970), .real(end.timeIntervalSince1970), .integer(before)]
                 + apps.sorted().map(Bound.text) + [.text(query), .text(query), .integer(Int64(limit))]
+            // Apply the local list filter before LIMIT. A busy app can produce hundreds
+            // of empty snapshots between a real invitation and the next visit to this page.
+            let factsFilter = onlyWithFacts ? """
+                AND CASE WHEN json_valid(xia_facts) THEN (
+                    json_array_length(xia_facts, '$.topics') > 0 OR json_array_length(xia_facts, '$.fields') > 0
+                    OR json_array_length(xia_facts, '$.leads') > 0
+                ) ELSE 0 END
+                """ : ""
             let sql = """
                 SELECT id, at, app, source, notification_preview, xia_facts FROM entries
                 WHERE at >= ? AND at < ? AND id < ? AND lower(app) IN (\(markers))
                   AND xia_facts != '' AND (? = '' OR instr(lower(xia_facts), lower(?)) > 0)
+                  \(factsFilter)
                 ORDER BY id DESC LIMIT ?
                 """
             return self.rows(sql, values) { statement -> XiaIndexedHistory? in

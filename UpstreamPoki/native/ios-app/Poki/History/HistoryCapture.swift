@@ -12,6 +12,7 @@ private final class HistoryQueryPermissionLease: @unchecked Sendable {
     private let lock = NSLock()
     private var value: UInt64 = 0
     private var deletions = 0
+    private var writeVersion: UInt64 = 0
     private var enabled = HistoryCapture.isEnabled
     private var unlocked = false
 
@@ -34,9 +35,24 @@ private final class HistoryQueryPermissionLease: @unchecked Sendable {
         return deletions == 0 ? value : nil
     }
 
+    // Local screen writes must not depend on whether the external reader is authenticated.
+    var writeRevision: UInt64? {
+        lock.lock()
+        defer { lock.unlock() }
+        return enabled && deletions == 0 ? writeVersion : nil
+    }
+
+    func invalidateScreenWrites() {
+        lock.lock()
+        writeVersion &+= 1
+        value &+= 1
+        lock.unlock()
+    }
+
     func setEnabled(_ enabled: Bool) {
         lock.lock()
         self.enabled = enabled
+        writeVersion &+= 1
         value &+= 1
         lock.unlock()
     }
@@ -56,6 +72,7 @@ private final class HistoryQueryPermissionLease: @unchecked Sendable {
 
     func beginDeletion() {
         lock.lock()
+        writeVersion &+= 1
         value &+= 1
         deletions += 1
         lock.unlock()
@@ -108,7 +125,7 @@ final class HistoryCapture: ObservableObject {
     nonisolated static var agentQueryAllowed: Bool { agentQueryRevision != nil }
     nonisolated static var agentQueryUnavailableMessage: String {
         guard isEnabled else { return PokiCore.screenHistoryOffMessage }
-        return "Screen History is locked or temporarily unavailable. Unlock it in Poki before querying."
+        return "Screen History is locked or temporarily unavailable. Unlock it in xiavis before querying."
     }
 
     /// HistoryLock owns authentication; publish its decision to the synchronous agent gate.
@@ -134,13 +151,13 @@ final class HistoryCapture: ObservableObject {
         }
     }
     @Published var listMode: ListMode {
-        didSet { Self.queryLease.revoke(); save(listMode.rawValue, "history.listMode"); tellLists() }
+        didSet { Self.queryLease.invalidateScreenWrites(); save(listMode.rawValue, "history.listMode"); tellLists() }
     }
     @Published var excluded: [String] {
-        didSet { Self.queryLease.revoke(); save(excluded, "history.excluded"); tellLists() }
+        didSet { Self.queryLease.invalidateScreenWrites(); save(excluded, "history.excluded"); tellLists() }
     }
     @Published var included: [String] {
-        didSet { Self.queryLease.revoke(); save(included, "history.included"); tellLists() }
+        didSet { Self.queryLease.invalidateScreenWrites(); save(included, "history.included"); tellLists() }
     }
     @Published var retentionDays: Int { didSet { save(retentionDays, "history.retentionDays"); prune() } }
     /// How long the hour, day and week summaries outlive the tape, in days. 0 is as long as the tape.
@@ -720,9 +737,9 @@ final class HistoryCapture: ObservableObject {
         guard UIApplication.shared.applicationState != .active else { return }
         let content = UNMutableNotificationContent()
         content.title = AppLocalization.text(LocalizedStringResource("Screen History Stopped Reading"))
-        content.body = AppLocalization.text(LocalizedStringResource("Poki lost its connection to this iPhone. Open Poki to turn Screen History back on."))
+        content.body = "xiavis 与本机的连接已断开。打开「本地连接」检查感知状态。"
         content.interruptionLevel = .timeSensitive
-        content.userInfo = ["poki_link": "poki://chat"]
+        content.userInfo = ["poki_link": "\(XiaAppIdentity.urlScheme)://connection"]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: Self.noticeID, content: content,
                                                                       trigger: UNTimeIntervalNotificationTrigger(timeInterval: 1, repeats: false)))
     }
@@ -733,6 +750,7 @@ final class HistoryCapture: ObservableObject {
     }
 
     func stop() {
+        Self.queryLease.invalidateScreenWrites()
         end(run, .stopped)
     }
 
@@ -790,6 +808,7 @@ final class HistoryCapture: ObservableObject {
 
     private func deviceLockChanged() {
         guard lockedOrDark else { return }
+        Self.queryLease.invalidateScreenWrites()
         XiaOriginalAccess.shared.revoke()
         HistoryLock.shared.lock()
         HistoryStore.shared.close()
@@ -921,23 +940,24 @@ final class HistoryCapture: ObservableObject {
             say((line["tunnel"] as? Bool == false ? "no tunnel: " : "read failed: ") + Self.brief(error))
             if tracksDisconnect(model) { failing() }
         }
-        if keep(read) {
-            if !loggedNativeRecord {
-                loggedNativeRecord = true
+        keep(read) { [weak self] in
+            guard let self, self.run == me else { return }
+            if !self.loggedNativeRecord {
+                self.loggedNativeRecord = true
                 Self.nativeHistoryLog.notice("Native history recorded an authorized page (cellular only: \(model.loopback.cellularOnly, privacy: .public))")
             }
-            if once { end(me, .finished) }
+            if self.once { self.end(me, .finished) }
         }
     }
 
-    /// Keeps a read of the launcher's when the app lists allow it. Returns whether it was kept.
+    /// Returns whether the read was accepted for writing. Only onSaved signals persistence.
     @discardableResult
     func keep(_ line: [String: Any]) -> Bool { keep(HistoryBridge.Read(line)) }
 
     @discardableResult
-    func keep(_ read: HistoryBridge.Read) -> Bool {
+    func keep(_ read: HistoryBridge.Read, onSaved: (@MainActor @Sendable () -> Void)? = nil) -> Bool {
         let line = read.line
-        guard read.ok else { return false }
+        guard read.ok, line["changed"] as? Bool != false, let revision = Self.queryLease.writeRevision else { return false }
         var app = line["app"] as? String ?? ""
         let home = app.caseInsensitiveCompare("com.apple.springboard") == .orderedSame
         if app.isEmpty || Self.isWeb(app) {
@@ -947,7 +967,7 @@ final class HistoryCapture: ObservableObject {
         }
         // No app of the owner's: the launcher leaves its screen unread from now on.
         if !app.isEmpty, !home, HistoryAppNames.isProcess(app) { learn(process: app) }
-        guard let text = read.text else { return false }
+        guard let text = read.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         // The Home Screen is left out with its notification banners: a banner names the sending app
         // only by its display name, so the app lists could not leave it out. A left-out app leaves
         // no trace, not even a line in the observing record.
@@ -956,9 +976,15 @@ final class HistoryCapture: ObservableObject {
         guard keeps(app), !XiaHistoryPolicy.containsCredentials([read.title, text]) else { return false }
         if XiaHistoryPolicy.hasBareCode(text), XiaHistoryFacts.extract([read.title]).fields.isEmpty { return false }
         let now = Date()
-        HistoryStore.shared.add(at: now, app: app, title: read.title, text: text, tree: read.tree)
-        lastKept = now
-        changes += 1
+        HistoryStore.shared.add(at: now, app: app, title: read.title, text: text, tree: read.tree,
+                                canWrite: { Self.queryLease.writeRevision == revision }) { [weak self] in
+            Task { @MainActor in
+                guard let self, Self.queryLease.writeRevision == revision else { return }
+                self.lastKept = max(self.lastKept ?? now, now)
+                self.changes += 1
+                onSaved?()
+            }
+        }
         return true
     }
 
@@ -966,24 +992,31 @@ final class HistoryCapture: ObservableObject {
 
     func notificationHistoryChanged() { changes += 1 }
 
+    private func deletionFinished() {
+        Self.queryLease.endDeletion()
+        XiaInvitationRefresh.shared.schedule()
+    }
+
     func clearApp(_ app: String) async {
         Self.queryLease.beginDeletion()
-        defer { Self.queryLease.endDeletion() }
+        defer { deletionFinished() }
         BacktapeNotes.shared.reset()
         await XiaNotificationInbox.shared.discard(app: app)
         await HistoryStore.shared.delete(app: app)
+        lastKept = nil
         changes += 1
         SensesMemories.shared.historyCleared(everything: false)
     }
 
     func clear(last seconds: TimeInterval) async {
         Self.queryLease.beginDeletion()
-        defer { Self.queryLease.endDeletion() }
+        defer { deletionFinished() }
         BacktapeNotes.shared.reset()
         let from = Date().addingTimeInterval(-seconds)
         let to = Date().addingTimeInterval(60)
         await XiaNotificationInbox.shared.discard(from: from, to: to)
         await HistoryStore.shared.delete(from: from, to: to)
+        if let lastKept, lastKept >= from, lastKept < to { self.lastKept = nil }
         HistoryStore.shared.note("cleared", "\(Int(seconds))")
         changes += 1
         SensesMemories.shared.historyCleared(everything: false)
@@ -991,20 +1024,22 @@ final class HistoryCapture: ObservableObject {
 
     func clearEverything() async {
         Self.queryLease.beginDeletion()
-        defer { Self.queryLease.endDeletion() }
+        defer { deletionFinished() }
         BacktapeNotes.shared.reset()
         await XiaNotificationInbox.shared.discard()
         await HistoryStore.shared.deleteEverything()
+        lastKept = nil
         changes += 1
         SensesMemories.shared.historyCleared(everything: true)
     }
 
     func delete(from start: Date, to end: Date) async {
         Self.queryLease.beginDeletion()
-        defer { Self.queryLease.endDeletion() }
+        defer { deletionFinished() }
         BacktapeNotes.shared.reset()
         await XiaNotificationInbox.shared.discard(from: start, to: end)
         await HistoryStore.shared.delete(from: start, to: end)
+        if let lastKept, lastKept >= start, lastKept < end { self.lastKept = nil }
         changes += 1
         SensesMemories.shared.historyCleared(everything: false)
     }

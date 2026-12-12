@@ -7,14 +7,21 @@ enum XiaChatBoundary {
         "chat", "chats", "messages", "tin nhắn", "联系人", "contacts", "danh bạ"
     ])
 
+    // A list title and its unread badge do not identify a conversation.
+    static func isGenericTitle(_ title: String) -> Bool {
+        let name = title.lowercased()
+            .replacingOccurrences(of: #"\s*[（(]\s*\d+\+?\s*[）)]\s*$"#, with: "", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty || genericTitles.contains(name)
+    }
+
     static func leadingOverlap(_ previous: HistoryEntry, _ current: HistoryEntry) -> Int {
         let interval = current.at.timeIntervalSince(previous.at)
         let title = previous.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard previous.source == "screen", current.source == "screen",
               previous.app.caseInsensitiveCompare(current.app) == .orderedSame,
               XiaInvitation.chatApps.contains(current.app.lowercased()),
-              (0...300).contains(interval), !title.isEmpty,
-              !genericTitles.contains(title.lowercased()),
+              (0...300).contains(interval), !isGenericTitle(title),
               title == current.title.trimmingCharacters(in: .whitespacesAndNewlines) else { return 0 }
         // Split CRLF as a single newline. Keep blank lines so the count refers to the raw page.
         func lines(_ value: String) -> [String] {

@@ -10,6 +10,17 @@ final class XiavisTodayNavigationUITests: XCTestCase {
         let today = app.staticTexts["today.title"]
         XCTAssertTrue(today.waitForExistence(timeout: 20))
 
+        let direct = app.descendants(matching: .any).matching(identifier: "today.summaries").firstMatch
+        XCTAssertTrue(direct.waitForExistence(timeout: 10))
+        direct.tap()
+        XCTAssertTrue(app.navigationBars["本地摘要"].waitForExistence(timeout: 10))
+        let chat = app.segmentedControls.buttons["Zalo"]
+        XCTAssertTrue(chat.waitForExistence(timeout: 5))
+        chat.tap()
+        XCTAssertTrue(chat.isSelected)
+        back(in: app)
+        XCTAssertTrue(today.waitForExistence(timeout: 10))
+
         open("senses", label: "感知", in: app)
         XCTAssertTrue(app.navigationBars["感知"].waitForExistence(timeout: 10))
         let summaries = app.descendants(matching: .any).matching(identifier: "senses.summaries").firstMatch

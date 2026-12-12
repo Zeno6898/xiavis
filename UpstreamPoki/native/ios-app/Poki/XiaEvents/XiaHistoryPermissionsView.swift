@@ -7,6 +7,18 @@ struct XiaHistoryPermissionsPage: View {
     @State private var typedBundleID = ""
     @State private var search = ""
 
+    // These are permission shortcuts, independent of the optional installed-app inventory.
+    private var chatSettings: [InstalledApps.App] {
+        [
+            InstalledApps.App(id: "com.tencent.xin", name: "微信", bundleName: "WeChat"),
+            InstalledApps.App(id: "vn.com.vng.zingalo", name: "Zalo", bundleName: "Zalo")
+        ].filter { app in
+            search.isEmpty || [app.id, app.name ?? "", app.bundleName ?? ""].contains {
+                $0.localizedCaseInsensitiveContains(search)
+            }
+        }
+    }
+
     private var visible: [InstalledApps.App] {
         var apps = inventory.inventory?.apps ?? []
         let listed = Set(apps.map { $0.id.lowercased() })
@@ -14,6 +26,7 @@ struct XiaHistoryPermissionsPage: View {
             InstalledApps.App(id: $0, name: nil, bundleName: nil)
         }
         return apps.filter { app in
+            !XiaInvitation.chatApps.contains(app.id.lowercased()) &&
             XiaHistoryPolicy.valid(app.id) && (search.isEmpty || app.id.localizedCaseInsensitiveContains(search)
                 || (app.name ?? app.bundleName ?? "").localizedCaseInsensitiveContains(search))
         }.sorted { ($0.name ?? $0.id).localizedStandardCompare($1.name ?? $1.id) == .orderedAscending }
@@ -48,6 +61,21 @@ struct XiaHistoryPermissionsPage: View {
                         .disabled(inventory.isReading)
                 } else if let url = URL(string: "xiaminger://connection") {
                     Button("打开本地连接") { openURL(url) }
+                }
+            }
+            if !chatSettings.isEmpty {
+                Section {
+                    ForEach(chatSettings, id: \.id) { app in
+                        NavigationLink {
+                            XiaSourceSettings(app: app)
+                        } label: {
+                            Text(verbatim: app.name ?? app.id)
+                        }
+                    }
+                } header: {
+                    Text("聊天来源")
+                } footer: {
+                    Text("安装名单没读全时也可配置。这里的入口不表示已经安装或开启采集。")
                 }
             }
             Section {
@@ -106,6 +134,10 @@ private struct XiaSourceSettings: View {
                 Text(verbatim: app.id).textSelection(.enabled)
             }
             Section {
+                if !capture.enabled {
+                    Text("读屏总开关已关闭。可先选择来源，再到「感知 → 读屏设置」开启。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 Toggle("读页面", isOn: Binding(get: { capture.keeps(app.id) }, set: { allowed in
                     guard allowed != capture.keeps(app.id) else { return }
                     switch (capture.listMode, allowed) {
@@ -114,6 +146,7 @@ private struct XiaSourceSettings: View {
                     case (.exclude, true): capture.excluded.removeAll { $0.caseInsensitiveCompare(app.id) == .orderedSame }
                     case (.exclude, false): capture.excluded.append(app.id)
                     }
+                    XiaInvitationRefresh.shared.schedule()
                 }))
                 Toggle("收通知", isOn: $notifications)
             } footer: {
@@ -167,6 +200,7 @@ private struct XiaSourceSettings: View {
         }
         .onChange(of: notifications) { _, value in
             XiaHistoryPolicy.set(.notification, app: app.id, allowed: value)
+            XiaInvitationRefresh.shared.schedule()
             if !value { Task { await XiaNotificationInbox.shared.discard(app: app.id) } }
         }
         .onChange(of: summaries) { _, value in XiaHistoryPolicy.set(.summary, app: app.id, allowed: value) }

@@ -20,7 +20,11 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
     static let shared = XiaTodayLifecycle()
     nonisolated static let travelPlanNotificationKey = "xiavis.travelPlanID"
     private static let regionPrefix = "xia.today.place."
-    private static let noticePrefix = "xia.today.reminder."
+    nonisolated private static let noticePrefix = "xia.today.reminder."
+    nonisolated static func reminderItemID(_ identifier: String) -> UUID? {
+        guard identifier.hasPrefix(noticePrefix) else { return nil }
+        return UUID(uuidString: String(identifier.dropFirst(noticePrefix.count)))
+    }
     private static let travelNoticePrefix = "xia.travel.arrival."
 
     private struct Anchor: Codable {
@@ -44,7 +48,7 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
             case .accuracy: "请启用精确位置，或到定位更开阔的地方重试。"
             case .timeout: "获取当前位置超时。"
             case .busy: "正在获取当前位置。"
-            case .overlap: "当前位置与一个已配置地点重叠。"
+            case .overlap: "这个位置与一个已配置地点重叠，请核对地点。"
             case .limit: "已达到系统的地点监测上限。"
             }
         }
@@ -61,6 +65,7 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
     @ObservationIgnored private var locationTimeout: Task<Void, Never>?
     @ObservationIgnored private var refreshing = false
     @ObservationIgnored private var refreshAgain = false
+    @ObservationIgnored private var sendingTravel = Set<String>()
     @ObservationIgnored private var started = false
     private var anchors: [Anchor]?
     private(set) var locationError: String?
@@ -84,8 +89,15 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
         anchors?.first(where: { $0.placeID == placeID })?.mode
     }
 
-    func configureHere(_ placeID: UUID, mode: XiaTodayPlaceMode) async throws {
+    func radius(for placeID: UUID) -> Int? {
+        guard let anchor = anchors?.first(where: { $0.placeID == placeID && $0.mode == .arrivals }) else { return nil }
+        return Int(anchor.radius.rounded())
+    }
+
+    func configure(_ placeID: UUID, mode: XiaTodayPlaceMode, pin: XiaTodayCoordinates? = nil) async throws {
         start()
+        guard store.places.contains(where: { $0.id == placeID }) else { throw XiaTodayError.missingPlace }
+        if let pin, mode != .arrivals || !pin.valid { throw SetupError.unavailable }
         let available = mode == .visits ? CLLocationManager.significantLocationChangeMonitoringAvailable()
             : CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self)
         guard available else { throw SetupError.unavailable }
@@ -106,18 +118,27 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
         guard authorization == .authorizedAlways else { throw SetupError.authorization }
         guard manager.accuracyAuthorization == .fullAccuracy else { throw SetupError.accuracy }
 
-        let location = try await withCheckedThrowingContinuation { continuation in
-            locationRequest = continuation
-            locationTimeout = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(15))
-                guard !Task.isCancelled else { return }
-                self?.finishLocating(.failure(SetupError.timeout))
+        let location: CLLocation
+        let radius = mode == .arrivals ? min(pin == nil ? 150.0 : 500.0, manager.maximumRegionMonitoringDistance) : 150.0
+        guard radius >= 75 else { throw SetupError.unavailable }
+        if let pin {
+            location = CLLocation(latitude: pin.latitude, longitude: pin.longitude)
+        } else {
+            location = try await withCheckedThrowingContinuation { continuation in
+                locationRequest = continuation
+                locationTimeout = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(15))
+                    guard !Task.isCancelled else { return }
+                    self?.finishLocating(.failure(SetupError.timeout))
+                }
+                manager.requestLocation()
             }
-            manager.requestLocation()
+            guard location.horizontalAccuracy >= 0, location.horizontalAccuracy <= radius / 2,
+                  abs(location.timestamp.timeIntervalSinceNow) < 60 else { throw SetupError.accuracy }
         }
-        let radius = mode == .arrivals ? min(150, manager.maximumRegionMonitoringDistance) : 150
-        guard radius >= 75, location.horizontalAccuracy >= 0, location.horizontalAccuracy <= radius / 2,
-              abs(location.timestamp.timeIntervalSinceNow) < 60 else { throw SetupError.accuracy }
+        try Task.checkCancellation()
+        guard manager.authorizationStatus == .authorizedAlways else { throw SetupError.authorization }
+        guard manager.accuracyAuthorization == .fullAccuracy else { throw SetupError.accuracy }
         var next = try loadAnchors().filter { $0.placeID != placeID }
         if mode == .arrivals, next.filter({ $0.mode == .arrivals }).count >= 20 { throw SetupError.limit }
         guard !next.contains(where: { $0.location.distance(from: location) < radius + $0.radius }) else {
@@ -127,7 +148,8 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
                            longitude: location.coordinate.longitude, radius: radius, mode: mode))
         try saveAnchors(next)
         reconcileLocation()
-        if mode == .arrivals { reportTravelArrival(placeID: placeID) }
+        // Picking a remote pin is not an arrival. Wait for the region state from iOS.
+        if mode == .arrivals, pin == nil { reportTravelArrival(placeID: placeID) }
     }
 
     private func waitForAuthorization(from initial: CLAuthorizationStatus, request: () -> Void) async -> CLAuthorizationStatus {
@@ -187,7 +209,7 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
     private func reconcileReminders() async {
         do {
             try store.finishElapsedTimers(at: .now)
-            guard !store.pendingReminders(at: .now).isEmpty else { return }
+            guard !store.pendingReminders(at: .now).isEmpty else { reminderError = nil; return }
             let settings = await notifications.notificationSettings()
             guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else {
                 reminderError = "允许系统通知后，xiavis才能送达提醒。"
@@ -199,15 +221,18 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
             for request in store.pendingReminders(at: .now) {
                 let id = Self.noticePrefix + request.itemID.uuidString
                 let existing = pending.first { $0.identifier == id }
-                let nextTrigger = (existing?.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate()
-                if delivered.contains(id) {
+                let stamped = (existing?.content.userInfo["xiavis.dueAt"] as? NSNumber)?.doubleValue
+                if delivered.contains(id), request.at == nil {
                     try store.acceptReminder(request, delivered: true)
                     continue
                 }
-                if existing == nil || (request.at == nil && nextTrigger.map {
-                    $0.timeIntervalSinceNow > 2
-                } == true) {
+                // A delivered banner may belong to a previous deadline for this same task.
+                // Replace old and unstamped timers before accepting a newly edited time.
+                if existing == nil || request.at?.timeIntervalSince1970 != stamped ||
+                    (request.at == nil && existing?.trigger != nil) {
+                    if delivered.contains(id) { notifications.removeDeliveredNotifications(withIdentifiers: [id]) }
                     let content = UNMutableNotificationContent()
+                    if let due = request.at { content.userInfo = ["xiavis.dueAt": due.timeIntervalSince1970] }
                     content.title = "xiavis"
                     content.body = request.at == nil ? "到达了预设地点，有一件待办。" : "一件待办到了提醒时间。"
                     content.sound = .default
@@ -223,7 +248,7 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
                     refreshAgain = true
                 } else if !current.contains(where: { $0.itemID == request.itemID }) {
                     if let item = store.items.first(where: { $0.id == request.itemID }),
-                       item.isCompleted || !item.reminderEnabled { cancelReminder(id: request.itemID) }
+                       item.isCompleted || !item.reminderEnabled || item.dueAt != request.at { cancelReminder(id: request.itemID) }
                     else { try store.acceptReminder(request) }
                 } else { refreshAgain = true }
             }
@@ -298,6 +323,10 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
         handleRegion(region, kind: .arrival)
     }
 
+    func locationManager(_ manager: CLLocationManager, didStartMonitoringFor region: CLRegion) {
+        if regionPlaceID(region) != nil { manager.requestState(for: region) }
+    }
+
     func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
         if state == .inside, let id = regionPlaceID(region) { reportTravelArrival(placeID: id) }
     }
@@ -337,36 +366,47 @@ final class XiaTodayLifecycle: NSObject, CLLocationManagerDelegate {
     }
 
     private func reportTravelArrival(placeID: UUID) {
-        do {
-            let arrivals = try XiaTravelStore.shared.recordArrival(placeID: placeID, observedAt: .now)
-            guard !arrivals.isEmpty else { return }
-            Task {
-                do {
-                    let settings = await notifications.notificationSettings()
-                    guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
-                    for (id, phase) in arrivals {
-                        guard XiaTravelStore.shared.plans.contains(where: { $0.id == id && $0.ticket.sourceAllowed }) else { continue }
-                        let content = UNMutableNotificationContent()
-                        content.title = phase.notificationTitle
-                        content.body = phase.notificationBody(at: .now)
-                        content.userInfo = [Self.travelPlanNotificationKey: id.uuidString]
-                        content.sound = .default
-                        let identifier = Self.travelNoticePrefix + id.uuidString + "." + phase.rawValue
+        let observed = Date.now
+        let travel = XiaTravelStore.shared
+        Task {
+            do {
+                guard mode(for: placeID) == .arrivals else { return }
+                let settings = await notifications.notificationSettings()
+                guard [.authorized, .provisional, .ephemeral].contains(settings.authorizationStatus) else { return }
+                for (id, phase) in try travel.arrivalCandidates(placeID: placeID, observedAt: observed) {
+                    let identifier = Self.travelNoticePrefix + id.uuidString + "." + phase.rawValue
+                    guard mode(for: placeID) == .arrivals, manager.authorizationStatus == .authorizedAlways,
+                          manager.accuracyAuthorization == .fullAccuracy,
+                          travel.plans.contains(where: { $0.id == id && $0.ticket.sourceAllowed }),
+                          sendingTravel.insert(identifier).inserted else { continue }
+                    defer { sendingTravel.remove(identifier) }
+                    let content = UNMutableNotificationContent()
+                    content.title = phase.notificationTitle
+                    content.body = phase.notificationBody(at: observed)
+                    content.userInfo = [Self.travelPlanNotificationKey: id.uuidString]
+                    content.sound = .default
+                    do {
                         try await notifications.add(UNNotificationRequest(identifier: identifier, content: content, trigger: nil))
-                        if !XiaTravelStore.shared.plans.contains(where: { $0.id == id && $0.ticket.sourceAllowed }) {
-                            removeTravelNotifications(id)
+                        guard mode(for: placeID) == .arrivals,
+                              try travel.acceptArrival(id: id, phase: phase, placeID: placeID, observedAt: observed) else {
+                            notifications.removePendingNotificationRequests(withIdentifiers: [identifier])
+                            notifications.removeDeliveredNotifications(withIdentifiers: [identifier])
+                            continue
                         }
-                    }
-                } catch { locationError = error.localizedDescription }
-            }
-        } catch { locationError = error.localizedDescription }
+                    } catch { locationError = error.localizedDescription }
+                }
+            } catch { locationError = error.localizedDescription }
+        }
     }
 
     private func regionPlaceID(_ region: CLRegion) -> UUID? {
         guard manager.authorizationStatus == .authorizedAlways, manager.accuracyAuthorization == .fullAccuracy,
               region.identifier.hasPrefix(Self.regionPrefix),
               let id = UUID(uuidString: String(region.identifier.dropFirst(Self.regionPrefix.count))),
-              mode(for: id) == .arrivals else { return nil }
+              let circle = region as? CLCircularRegion,
+              let anchor = anchors?.first(where: { $0.placeID == id && $0.mode == .arrivals }),
+              circle.center.latitude == anchor.latitude, circle.center.longitude == anchor.longitude,
+              circle.radius == anchor.radius else { return nil }
         return id
     }
 

@@ -29,10 +29,15 @@ final class XiaInvitationRefresh {
         let notificationApps = XiaInvitation.chatApps.intersection(XiaHistoryPolicy.allowedApps(.notification))
         let history = HistoryStore.shared
         let generation = await history.summaryGeneration()
-        _ = await XiaNotificationInbox.shared.drain()
+        if await XiaNotificationInbox.shared.drain() > 0 { capture.notificationHistoryChanged() }
         let entries = await history.invitationEntries(
             since: now.addingTimeInterval(-14 * 86_400), notificationApps: notificationApps, screenApps: screenApps
         )
+        // Regex parsing of many long bilingual pages must not block touch or scrolling.
+        let parsed = await Task.detached(priority: .utility) {
+            entries.reversed().flatMap { XiaInvitation.read($0, now: now) }
+        }.value
+        guard !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable else { return }
         let store = XiaTodayStore.shared
         let existing = store.invitations
         var removed: Set<String> = []
@@ -41,9 +46,9 @@ final class XiaInvitationRefresh {
         }
         let currentGeneration = await history.summaryGeneration()
         guard !Task.isCancelled, UIApplication.shared.isProtectedDataAvailable, currentGeneration == generation else { return }
-        let found = entries.reversed().flatMap { XiaInvitation.read($0, now: now) }.filter { Self.sourceAllowed($0.evidence) }
+        let found = parsed.filter { Self.sourceAllowed($0.evidence) }
         do {
-            if try store.importInvitations(found, removing: removed, at: now) {
+            if try store.importInvitations(found, removing: removed, at: .now) {
                 XiaTodayLifecycle.shared.refreshReminders()
             }
         } catch {
@@ -53,34 +58,32 @@ final class XiaInvitationRefresh {
 
     static func confirm(_ invitation: XiaInvitation, title: String, dueAt: Date?, placeID: UUID? = nil,
                         details: XiaTodayDetails? = nil) async throws {
-        guard await sourceStillExists(invitation.evidence) else { throw XiaTodayError.missingInvitation }
+        guard await sourceStillExists(invitation.evidence),
+              XiaTodayStore.shared.invitations.contains(invitation) else { throw XiaTodayError.missingInvitation }
         guard dueAt.map({ $0 > .now }) ?? true else { throw XiaTodayError.missingInvitation }
         try XiaTodayStore.shared.confirmInvitation(id: invitation.id, title: title, dueAt: dueAt, placeID: placeID, details: details)
     }
 
     static func sourceAllowed(_ evidence: XiaTodayEvidence, forExternalRead: Bool = false) -> Bool {
+        guard collectionAllowed(evidence) else { return false }
+        let app = evidence.record.app
+        guard XiaInvitation.chatApps.contains(app.lowercased()) else { return false }
+        return !forExternalRead || (XiaHistoryMCP.summaryRevision() != nil && XiaHistoryPolicy.allows(.summary, app: app))
+    }
+
+    static func collectionAllowed(_ evidence: XiaTodayEvidence) -> Bool {
         guard UIApplication.shared.isProtectedDataAvailable else { return false }
-        let app: String
-        let collected: Bool
         switch evidence {
         case .history(_, let source, _):
-            app = source
-            collected = HistoryCapture.shared.enabled && HistoryCapture.shared.keeps(source)
+            return HistoryCapture.shared.enabled && HistoryCapture.shared.keeps(source)
         case .notification(_, let source, _):
-            app = source
-            collected = XiaHistoryPolicy.allows(.notification, app: source)
+            return XiaHistoryPolicy.allows(.notification, app: source)
         }
-        guard collected, XiaInvitation.chatApps.contains(app.lowercased()) else { return false }
-        return !forExternalRead || (XiaHistoryMCP.summaryRevision() != nil && XiaHistoryPolicy.allows(.summary, app: app))
     }
 
     static func sourceStillExists(_ evidence: XiaTodayEvidence) async -> Bool {
         guard sourceAllowed(evidence) else { return false }
-        let expected: (id: Int64, app: String, at: Date, kind: String)
-        switch evidence {
-        case .history(let id, let app, let at): expected = (id, app, at, "screen")
-        case .notification(let id, let app, let at): expected = (id, app, at, "notification")
-        }
+        let expected = evidence.record
         guard let source = await HistoryStore.shared.xiaEvidence(id: expected.id),
               source.app == expected.app, source.at == expected.at, source.source == expected.kind else { return false }
         return sourceAllowed(evidence)

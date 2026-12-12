@@ -24,9 +24,23 @@ enum XiaTodayPresentation {
         return day.formatted(date: .abbreviated, time: .omitted) + (period.isEmpty ? "" : " \(period)")
     }
 
-    static func headline(_ title: String, time: String?, unverified: Bool = false) -> String {
+    static func headline(_ title: String, time: String?, unverified: Bool = false, recorded: String? = nil) -> String {
         guard let time else { return title }
         let timing = unverified ? "\(time)（待核对）" : time
+        // A title such as “今晚18点和小禾吃饭” already includes the time in another format.
+        if let recorded, !recorded.isEmpty {
+            let prefix = recorded.filter { !$0.isWhitespace }
+            var rest = title[...]
+            for character in prefix {
+                while rest.first?.isWhitespace == true { rest.removeFirst() }
+                guard rest.first == character else { rest = title[...]; break }
+                rest.removeFirst()
+            }
+            if rest.startIndex != title.startIndex, rest.first?.isNumber != true, rest.first != "的" {
+                let action = rest.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(.init(charactersIn: "·，,、：:")))
+                if !action.isEmpty { return "\(timing) · \(action)" }
+            }
+        }
         if title.hasPrefix(time) {
             let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "·，,、：:"))
             let action = String(title.dropFirst(time.count)).trimmingCharacters(in: separators)
@@ -70,6 +84,7 @@ enum XiaTodayPresentation {
 @MainActor
 struct XiaTodayDetail: View {
     let itemID: UUID
+    var embedded = false
 
     @Environment(\.dismiss) private var dismiss
     @State private var store = XiaTodayStore.shared
@@ -78,58 +93,68 @@ struct XiaTodayDetail: View {
     @State private var error: String?
 
     var body: some View {
-        NavigationStack {
-            Group {
-                if let item = store.items.first(where: { $0.id == itemID }) {
-                    Form {
-                        Section {
-                            Text(item.title)
-                                .font(.title2.weight(.semibold))
-                                .accessibilityAddTraits(.isHeader)
-                                .accessibilityIdentifier("today.detail.title")
-                            if item.isCompleted {
-                                Label("已完成", systemImage: "checkmark.circle")
-                                    .foregroundStyle(.secondary)
+        if embedded { content }
+        else { NavigationStack { content } }
+    }
+
+    private var content: some View {
+        Group {
+            if let item = store.items.first(where: { $0.id == itemID }) {
+                Form {
+                    Section {
+                        Text(item.title)
+                            .font(.title2.weight(.semibold))
+                            .accessibilityAddTraits(.isHeader)
+                            .accessibilityIdentifier("today.detail.title")
+                        if item.isCompleted {
+                            Label("已完成", systemImage: "checkmark.circle")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    schedule(item)
+                    place(item)
+                    if let note = item.note {
+                        Section("备注") { Text(note).textSelection(.enabled) }
+                    }
+                    if let evidence = item.evidence {
+                        Section("来源") {
+                            XiaEvidenceLink(evidence: evidence)
+                            if let update = item.refinementEvidence {
+                                XiaEvidenceLink(evidence: update, label: "补充信息")
                             }
                         }
-                        schedule(item)
-                        place(item)
-                        if let note = item.note {
-                            Section("备注") { Text(note).textSelection(.enabled) }
-                        }
-                        if let evidence = item.evidence {
-                            Section("来源") { Text(XiaTodayPresentation.evidenceLabel(evidence)) }
-                        }
                     }
-                    .scrollContentBackground(.hidden)
-                    .background(Tint.page)
-                    .toolbar {
-                        ToolbarItem(placement: .primaryAction) {
-                            Button("编辑") { editing = item }
-                                .accessibilityIdentifier("today.detail.edit")
-                        }
-                    }
-                } else {
-                    ContentUnavailableView("这件待办已找不到", systemImage: "checklist")
                 }
+                .scrollContentBackground(.hidden)
+                .background(Tint.page)
+                .toolbar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button("编辑") { editing = item }
+                            .accessibilityIdentifier("today.detail.edit")
+                    }
+                }
+            } else {
+                ContentUnavailableView("这件待办已找不到", systemImage: "checklist")
             }
-            .navigationTitle("待办详情")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+        }
+        .navigationTitle("待办详情")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !embedded {
                 ToolbarItem(placement: .cancellationAction) { Button("完成") { dismiss() } }
             }
-            .sheet(item: $editing) { item in XiaTodayQuickAdd(editing: item) }
-            .sheet(isPresented: $choosingLocation) {
-                if let item = store.items.first(where: { $0.id == itemID }) {
-                    XiaTodayMapSearch(query: [item.invitationPlace, item.address].compactMap { $0 }.joined(separator: " ")) {
-                        saveLocation($0)
-                    }
+        }
+        .sheet(item: $editing) { item in XiaTodayQuickAdd(editing: item) }
+        .sheet(isPresented: $choosingLocation) {
+            if let item = store.items.first(where: { $0.id == itemID }) {
+                XiaTodayMapSearch(query: [item.invitationPlace, item.address].compactMap { $0 }.joined(separator: " ")) {
+                    saveLocation($0)
                 }
             }
-            .alert("无法更新待办", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
-                Button("好", role: .cancel) {}
-            } message: { Text(error ?? "") }
         }
+        .alert("无法更新待办", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("好", role: .cancel) {}
+        } message: { Text(error ?? "") }
     }
 
     private func schedule(_ item: XiaTodayItem) -> some View {
@@ -144,8 +169,29 @@ struct XiaTodayDetail: View {
             if item.scheduleDateUnverified {
                 Label("原消息的日期待核对", systemImage: "calendar.badge.questionmark")
                     .foregroundStyle(.secondary)
+                if !item.isCompleted, let day = item.suggestedDay, day >= Calendar.current.startOfDay(for: .now),
+                   item.suggestedClock.map({ $0 > .now }) ?? true {
+                    let clock = item.suggestedClock
+                    let date = (clock ?? day).formatted(date: .abbreviated, time: clock == nil ? .omitted : .shortened)
+                    Button(clock == nil || !item.reminderEnabled ? "确认是 \(date)" : "确认并在 \(date) 提醒") {
+                        do {
+                            try store.acceptSuggestedDay(id: item.id, expectedDay: day, expectedClock: clock)
+                            if clock != nil && item.reminderEnabled {
+                                Task { await XiaTodayLifecycle.shared.requestReminderAuthorization() }
+                            }
+                        } catch { self.error = error.localizedDescription }
+                    }
+                    .accessibilityIdentifier("today.detail.confirmDay")
+                }
             }
-            if !item.isCompleted, item.reminderEnabled, item.dueAt != nil || item.placeID != nil {
+            if !item.isCompleted, item.reminderStopped, (item.dueAt ?? .distantPast) > .now || item.placeID != nil {
+                Button("恢复提醒", systemImage: "bell") {
+                    do {
+                        try store.resumeReminding(id: item.id)
+                        Task { await XiaTodayLifecycle.shared.requestReminderAuthorization() }
+                    } catch { self.error = error.localizedDescription }
+                }
+            } else if !item.isCompleted, item.reminderEnabled, (item.dueAt ?? .distantPast) > .now || item.placeID != nil {
                 Button("停止提醒", systemImage: "bell.slash") {
                     do {
                         try store.stopReminding(id: item.id)
@@ -204,6 +250,10 @@ struct XiaTodayDetail: View {
             }
             if let id = item.placeID, let saved = store.places.first(where: { $0.id == id }) {
                 LabeledContent("到达提醒", value: saved.label)
+                if XiaTodayLifecycle.shared.mode(for: id) != .arrivals {
+                    Text("这个地点需要手动确认到达。可在「地点」中开启自动到达检测。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -236,7 +286,7 @@ private struct XiaTodayVenueMap: View {
 }
 
 @MainActor
-private struct XiaTodayMapSearch: View {
+struct XiaTodayMapSearch: View {
     struct Result: Identifiable {
         let id = UUID()
         let name: String

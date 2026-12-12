@@ -6,12 +6,12 @@ usage() {
 用法
   Scripts/install-duo.sh --team TEAM_ID --udid DEVICE_UDID [--register-device] [--launch]
 
-需要支持 Duo 的 macOS 与完整 Xcode，当前选中的 iOS SDK 至少为 27.1。
-在 Xcode 登录用于xiavis的 Apple 账号，用数据线连接 Duo，完成信任与开发者模式设置。
-用 `xcrun devicectl list devices` 查 UDID，用 `xcodebuild -showdestinations -scheme XiaMingEr` 核对。
+使用当前 Git 提交中的 xiavis 完整版。需要 Xcode、iOS SDK 27.1 以上、Metal、XcodeGen、Rust stable 和 Python 3。
+在 Xcode 登录用于 xiavis 的 Apple 账号，用数据线连接 Duo，完成信任与开发者模式设置。
+用 `xcrun devicectl list devices` 查 UDID，并核对已安装版本的签名团队。
 若使用免费的 Personal Team，描述文件有效期为 7 天，可用相同签名团队再次构建并安装。
 --register-device 允许 Xcode 将这个 UDID 注册到指定开发团队。
---launch 在确认安装版本后打开xiavis。
+--launch 在确认安装版本后打开 xiavis。
 USAGE
 }
 
@@ -66,46 +66,67 @@ sdk_minor="${BASH_REMATCH[2]}"
 (( 10#$sdk_major > 27 || (10#$sdk_major == 27 && 10#$sdk_minor >= 1) )) || fail "Duo 需要 iOS SDK 27.1 或更新版本，当前为 $sdk_version。"
 
 project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
-cd -- "$project_root"
+source "$project_root/Scripts/xiavis-build-common.sh"
+for tool in xcodegen rustup cargo python3; do
+    command -v "$tool" >/dev/null || fail "缺少构建工具 $tool。"
+done
+xcrun metal --version >/dev/null || fail "请先安装 Xcode 的 Metal 工具链。"
+work="$(mktemp -d "${TMPDIR:-/tmp}/xiavis-install.XXXXXXXX")"
+trap 'rm -rf -- "$work"' EXIT
+revision="$(git -C "$project_root" rev-parse HEAD)"
+unpack_xiavis_full "$project_root" "$work" "$revision"
+cd -- "$work/UpstreamPoki"
+version="$(cat native/ios-app/VERSION)"
+build="${XIA_BUILD:-$(date -u +%s)}"
+[[ "$build" =~ ^[0-9]+$ ]] || fail "XIA_BUILD 必须是构建号。"
+prepare_xiavis_device full
 
 bundle_id="local.xiaminger.ios"
-derived_data="$project_root/.build/device"
-app_path="$derived_data/Build/Products/Debug-iphoneos/XiaMingEr.app"
+derived_data="$work/device"
+app_path="$derived_data/Build/Products/Debug-iphoneos/Poki.app"
 provisioning=(-allowProvisioningUpdates)
 if [[ "$register_device" == true ]]; then
     provisioning+=(-allowProvisioningDeviceRegistration)
 fi
 
 xcodebuild \
-    -project XiaMingEr.xcodeproj \
-    -scheme XiaMingEr \
+    -project native/ios-app/PokiExternal.xcodeproj \
+    -scheme Poki \
     -configuration Debug \
     -destination "platform=iOS,id=$udid" \
     -derivedDataPath "$derived_data" \
     "${provisioning[@]}" \
     DEVELOPMENT_TEAM="$team" \
+    POKI_BUNDLE_ID="$bundle_id" POKI_APP_GROUP="group.$bundle_id" \
+    MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$build" \
     build
 
-app_info="$app_path/Info.plist"
-[[ -f "$app_info" ]] || fail "构建完成后未找到xiavis的 App。"
-built_bundle_id="$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app_info")"
-[[ "$built_bundle_id" == "$bundle_id" ]] || fail "包标识 $built_bundle_id 与xiavis的标识不符。"
-/usr/bin/codesign --verify --strict "$app_path"
+for app in "$app_path" "$app_path/PlugIns/PokiWidgets.appex"; do
+    app_info="$app/Info.plist"
+    expected_id="$bundle_id"
+    if [[ "$app" != "$app_path" ]]; then expected_id+=".widgets"; fi
+    [[ -f "$app_info" ]] || fail "未找到 xiavis 完整版或其小组件。"
+    [[ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$app_info")" == "$expected_id" &&
+       "$(/usr/bin/plutil -extract PokiAppGroup raw -o - "$app_info")" == "group.$bundle_id" &&
+       "$(/usr/bin/plutil -extract CFBundleDisplayName raw -o - "$app_info")" == xiavis &&
+       "$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app_info")" == "$version" &&
+       "$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$app_info")" == "$build" ]] \
+       || fail "包标识、共享组或版本与 xiavis 完整版不符。"
+    /usr/bin/codesign --verify --strict "$app"
+    /usr/bin/codesign -dvvv "$app" 2>&1 | grep -Fx "TeamIdentifier=$team" >/dev/null \
+        || fail "实际签名团队与指定团队不符。"
+done
 
 xcrun devicectl device install app --device "$udid" "$app_path"
 
-verify_dir="$(mktemp -d "${TMPDIR:-/tmp}/xiaminger-install.XXXXXXXX")"
-trap 'rm -r -- "$verify_dir"' EXIT
-xcrun devicectl device info apps --device "$udid" --bundle-id "$bundle_id" --json-output "$verify_dir/installed.json" >/dev/null
+xcrun devicectl device info apps --device "$udid" --bundle-id "$bundle_id" --json-output "$work/installed.json" >/dev/null
 
-installed_id="$(/usr/bin/plutil -extract result.apps.0.bundleIdentifier raw -o - "$verify_dir/installed.json")" || fail "Duo 未返回xiavis的安装记录。"
-installed_version="$(/usr/bin/plutil -extract result.apps.0.version raw -o - "$verify_dir/installed.json")"
-installed_build="$(/usr/bin/plutil -extract result.apps.0.bundleVersion raw -o - "$verify_dir/installed.json")"
-built_version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw -o - "$app_info")"
-built_number="$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$app_info")"
-[[ "$installed_id" == "$bundle_id" && "$installed_version" == "$built_version" && "$installed_build" == "$built_number" ]] \
+installed_id="$(/usr/bin/plutil -extract result.apps.0.bundleIdentifier raw -o - "$work/installed.json")" || fail "Duo 未返回 xiavis 的安装记录。"
+installed_version="$(/usr/bin/plutil -extract result.apps.0.version raw -o - "$work/installed.json")"
+installed_build="$(/usr/bin/plutil -extract result.apps.0.bundleVersion raw -o - "$work/installed.json")"
+[[ "$installed_id" == "$bundle_id" && "$installed_version" == "$version" && "$installed_build" == "$build" ]] \
     || fail "Duo 返回的 App 标识或版本与本次构建不符。"
-printf 'Duo 已报告xiavis %s（构建 %s）安装完成。\n' "$installed_version" "$installed_build"
+printf 'Duo 已报告 xiavis %s（构建 %s）安装完成。\n' "$installed_version" "$installed_build"
 
 if [[ "$launch" == true ]]; then
     xcrun devicectl device process launch --device "$udid" "$bundle_id"

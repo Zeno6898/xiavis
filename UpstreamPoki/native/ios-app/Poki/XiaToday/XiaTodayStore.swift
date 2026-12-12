@@ -4,6 +4,18 @@ import Observation
 enum XiaTodayEvidence: Codable, Equatable, Sendable {
     case history(entryID: Int64, appBundleID: String, at: Date)
     case notification(entryID: Int64, appBundleID: String, at: Date)
+
+    var record: (id: Int64, app: String, at: Date, kind: String) {
+        switch self {
+        case let .history(id, app, at): (id, app, at, "screen")
+        case let .notification(id, app, at): (id, app, at, "notification")
+        }
+    }
+
+    func matches(_ entry: HistoryEntry) -> Bool {
+        let row = record
+        return entry.id == row.id && entry.app == row.app && entry.source == row.kind && entry.at == row.at
+    }
 }
 
 struct XiaTodayPlace: Identifiable, Codable, Equatable, Sendable {
@@ -63,6 +75,8 @@ struct XiaTodayItem: Identifiable, Codable, Equatable, Sendable {
     var coordinates: XiaTodayCoordinates? = nil
     var note: String? = nil
     fileprivate var invitationContext: XiaInvitation.Context? = nil
+    // Only an exact pointer. Never copy captured text into the task's JSON file.
+    fileprivate(set) var refinementEvidence: XiaTodayEvidence? = nil
     fileprivate var invitationAliases: [String]? = nil
     fileprivate var userEditedSchedule: Bool? = nil
     fileprivate var userEditedVenue: Bool? = nil
@@ -72,6 +86,22 @@ struct XiaTodayItem: Identifiable, Codable, Equatable, Sendable {
     var scheduleDateUnverified: Bool { placementDate == nil && scheduleText != nil }
     var isCompleted: Bool { completedAt != nil }
     var reminderEnabled: Bool { reminder.phase != .disabled && reminder.phase != .issued }
+    var reminderStopped: Bool { reminder.phase == .disabled }
+
+    func references(_ source: XiaTodayEvidence) -> Bool {
+        evidence == source || refinementEvidence == source
+    }
+
+    /// A screen may show an old conversation. Only offer this date as an explicit choice.
+    var suggestedDay: Date? {
+        guard scheduleDateUnverified, userEditedSchedule != true else { return nil }
+        return invitationContext?.dayHint
+    }
+
+    var suggestedClock: Date? {
+        guard let suggestedDay else { return nil }
+        return invitationContext?.exactTime(on: suggestedDay)
+    }
 
     fileprivate struct Reminder: Codable, Equatable, Sendable {
         enum Phase: String, Codable, Sendable {
@@ -156,16 +186,19 @@ final class XiaTodayStore {
     @discardableResult
     func add(
         title: String,
-        dueAt: Date? = nil,
+        dueAt suppliedDueAt: Date? = nil,
         placeID: UUID? = nil,
         evidence: XiaTodayEvidence? = nil,
         requestID: String? = nil,
         details: XiaTodayDetails? = nil
     ) throws -> XiaTodayItem {
         let title = try Self.validTitle(title)
+        var dueAt = suppliedDueAt
         var values = details ?? XiaTodayDetails()
         if details == nil, requestID == nil, evidence == nil, dueAt == nil {
-            let inferred = XiaInvitation.manualSchedule(in: title)
+            let now = Date.now
+            let inferred = XiaInvitation.manualSchedule(in: title, now: now)
+            dueAt = XiaInvitation.manualDueDate(in: title, now: now)
             values.scheduleDay = inferred.day
             values.scheduleText = inferred.text
         }
@@ -297,6 +330,26 @@ final class XiaTodayStore {
         try save(next)
     }
 
+    func acceptSuggestedDay(id: UUID, expectedDay: Date, expectedClock: Date?, now: Date = .now,
+                            calendar: Calendar = .current) throws {
+        var next = try load()
+        guard let index = next.items.firstIndex(where: { $0.id == id }) else { throw XiaTodayError.missingItem }
+        var item = next.items[index]
+        guard !item.isCompleted, item.suggestedDay == expectedDay, item.suggestedClock == expectedClock,
+              expectedDay >= calendar.startOfDay(for: now), expectedClock.map({ $0 > now }) ?? true else {
+            throw XiaTodayError.invalidDetails
+        }
+        item.scheduleDay = expectedDay
+        item.dueAt = expectedClock
+        // A confirmed day can still receive a later precise time for the same event.
+        if expectedClock != nil {
+            item.userEditedSchedule = true
+            if item.reminder.phase != .disabled { item.reminder = .idle }
+        }
+        next.items[index] = item
+        try save(next)
+    }
+
     func updateItem(id: UUID, title: String, dueAt: Date?, scheduleDay: Date?, scheduleText: String?,
                     invitationPlace: String?, address: String?, coordinates: XiaTodayCoordinates?, note: String?,
                     placeID: UUID?, confirmInvitation: Bool = false) throws {
@@ -379,7 +432,9 @@ final class XiaTodayStore {
         let incoming = invitation.context
         if item.userEditedSchedule != true {
             let knownDay = invitation.scheduleDay ?? item.scheduleDay
-            let exact = invitation.dueAt ?? knownDay.flatMap { incoming?.exactTime(on: $0) }
+            let exact = invitation.dueAt ?? knownDay.flatMap { day in
+                incoming?.exactTime(on: day) ?? item.invitationContext?.exactTime(on: day)
+            }
             let isNewClock = incoming?.hour != nil && item.invitationContext?.hour == nil
             if item.dueAt == nil, let exact, exact > now {
                 item.dueAt = exact
@@ -399,9 +454,22 @@ final class XiaTodayStore {
             if item.invitationPlace == nil { item.invitationPlace = invitation.place }
             if item.address == nil { item.address = invitation.address }
         }
-        if item.invitationContext == nil || (item.invitationContext?.hour == nil && incoming?.hour != nil) ||
-            (item.invitationContext?.placeKey == nil && incoming?.placeKey != nil) {
+        if let prior = item.invitationContext, let incoming, prior.matches(incoming) {
+            // A later place-only clarification must not erase the known clock, or vice versa.
+            item.invitationContext = XiaInvitation.Context(
+                app: prior.app, thread: prior.thread, kind: prior.kind, observedAt: prior.observedAt,
+                dayHint: prior.dayHint ?? incoming.dayHint, placeKey: prior.placeKey ?? incoming.placeKey,
+                timeZone: prior.timeZone, period: prior.period ?? incoming.period,
+                hour: prior.hour ?? incoming.hour, minute: prior.minute ?? incoming.minute,
+                threadLabel: prior.threadLabel ?? incoming.threadLabel
+            )
+        } else if item.invitationContext == nil {
             item.invitationContext = incoming
+        }
+        if item.evidence != invitation.evidence,
+           item.dueAt != before.dueAt || item.scheduleDay != before.scheduleDay || item.scheduleText != before.scheduleText ||
+           item.invitationPlace != before.invitationPlace || item.address != before.address {
+            item.refinementEvidence = invitation.evidence
         }
         if item.invitationStatus == nil { item.invitationStatus = .confirmed }
         return item != before
@@ -476,6 +544,17 @@ final class XiaTodayStore {
         var next = try load()
         guard let index = next.items.firstIndex(where: { $0.id == id }) else { throw XiaTodayError.missingItem }
         next.items[index].reminder = .init(phase: .disabled, timerAccepted: false, visitID: nil)
+        try save(next)
+    }
+
+    func resumeReminding(id: UUID, now: Date = .now) throws {
+        var next = try load()
+        guard let index = next.items.firstIndex(where: { $0.id == id }) else { throw XiaTodayError.missingItem }
+        let item = next.items[index]
+        guard item.reminderStopped, !item.isCompleted, item.placeID != nil || (item.dueAt ?? .distantPast) > now else {
+            throw XiaTodayError.invalidDetails
+        }
+        next.items[index].reminder = .idle
         try save(next)
     }
 

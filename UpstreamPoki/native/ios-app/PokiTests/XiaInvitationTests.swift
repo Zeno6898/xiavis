@@ -171,6 +171,74 @@ final class XiaInvitationTests: XCTestCase {
         XCTAssertEqual(result.evidence, .notification(entryID: 1, appBundleID: "vn.com.vng.zingalo", at: date(7, 10)))
     }
 
+    func testNaturalChineseAndVietnameseClockAndCalendarPhrases() throws {
+        let cases: [(String, Date)] = [
+            ("明晚七点一刻一起吃饭", date(8, 19, 15)),
+            ("明早七点三十分开会", date(8, 7, 30)),
+            ("下周二下午三点半开会", date(15, 15, 30)),
+            ("Thứ ba tuần sau lúc 15h30 họp", date(15, 15, 30)),
+            ("Chiều mai 3 giờ rưỡi gặp nhau", date(8, 15, 30)),
+            ("Sáng mai 7 giờ đi ăn", date(8, 7)),
+            ("Trưa mai 1 giờ đi ăn", date(8, 13)),
+            ("08/12/2026 lúc 19h30 đi ăn ở Quán Sen", date(8, 19, 30)),
+            ("2026-12-08 19:30 约个饭", date(8, 19, 30))
+        ]
+        for (text, expected) in cases {
+            let result = try XCTUnwrap(read(text, notification: true).first, text)
+            XCTAssertEqual(result.dueAt, expected, text)
+        }
+        let flexible = try XCTUnwrap(read("Tối nay mình đi ăn ở Quán Sen nhé?").first)
+        XCTAssertEqual(flexible.timeText, "Tối nay")
+        XCTAssertEqual(flexible.place, "Quán Sen")
+        XCTAssertFalse(flexible.confirmed)
+        XCTAssertNil(flexible.scheduleDay)
+        XCTAssertNil(flexible.dueAt)
+        let dinner = try XCTUnwrap(read("Tối nay đi ăn ở Quán Sen lúc 7 giờ rưỡi, đã chốt.", notification: true).first)
+        XCTAssertEqual(dinner.timeText, "Tối nay 7 giờ rưỡi")
+        XCTAssertEqual(dinner.place, "Quán Sen")
+        XCTAssertEqual(dinner.dueAt, date(7, 19, 30))
+        XCTAssertTrue(dinner.confirmed)
+        XCTAssertTrue(XiaInvitation.mayContainInvite(in: "Đi ăn".decomposedStringWithCanonicalMapping))
+    }
+
+    func testDeclinedPlansAndQuestionMarksCannotCreateConfirmedItems() throws {
+        for text in ["今晚不吃饭，就这么定。", "明晚不能一起吃饭，已确认。", "今晚不去吃晚饭了",
+                     "下周二不开会，时间地点都定了。", "Tối nay không đi ăn, đã chốt.",
+                     "Tối mai không thể gặp nhau, đã hẹn.", "上周五18点聚餐，已确认。"] {
+            XCTAssertTrue(read(text, notification: true).isEmpty, text)
+        }
+        for text in ["今晚吃饭就这么定？", "Tối nay đi ăn đã chốt?", "今晚吃饭，就这么定。\n我去不了。",
+                     "今晚要不要吃饭", "明晚能不能吃饭？", "今晚吃不吃饭", "今晚去不去吃饭"] {
+            XCTAssertFalse(try XCTUnwrap(read(text).first, text).confirmed)
+        }
+        for title in ["微信（12）", "Chats", "Tin nhắn (99+)", "聊天记录", "Danh bạ"] {
+            let invitation = try dinner(10, app: "vn.com.vng.zingalo", name: title)
+            XCTAssertFalse(invitation.confirmed)
+            XCTAssertNil(invitation.context)
+            XCTAssertEqual(invitation.title, "吃饭")
+        }
+    }
+
+    func testOptInTitleReminderNeedsUnambiguousFutureDateAndTime() throws {
+        let now = date(7, 11)
+        func due(_ text: String) -> Date? {
+            XiaInvitation.manualDueDate(in: text, now: now, calendar: calendar)
+        }
+        XCTAssertEqual(due("今晚18点请小禾吃饭"), date(7, 18))
+        XCTAssertEqual(due("明晚七点半见面"), date(8, 19, 30))
+        XCTAssertEqual(due("12月8日 19:30 会议"), date(8, 19, 30))
+        XCTAssertEqual(due("Tối mai đi ăn ở Quán Sen lúc 7 giờ rưỡi"), date(8, 19, 30))
+        for text in ["今晚吃饭", "18点吃饭", "明天六点吃饭", "明晚12点吃饭", "今天上午十点开会",
+                     "明早18:00开会", "12月32日19:00开会", "明天18:75开会", "今晚18点或19点吃饭",
+                     "今晚6到7点见面", "明晚7点左右吃饭", "Tối nay tầm 7 giờ đi ăn", "今晚18点吃饭取消了"] {
+            XCTAssertNil(due(text), text)
+        }
+        let approximate = try XCTUnwrap(read("今晚7点左右吃饭，就这么定。", notification: true).first)
+        XCTAssertFalse(approximate.confirmed)
+        XCTAssertNil(approximate.dueAt)
+        XCTAssertNil(approximate.context?.hour)
+    }
+
     func testVietnameseFullDateAndPreviewDoesNotMakeACommitment() throws {
         let message = "8 tháng 12 lúc 19h30 tại Quán Sen ăn tối, đã chốt."
         let fullText = try XCTUnwrap(read(message, notification: true).first)
@@ -291,10 +359,18 @@ final class XiaInvitationTests: XCTestCase {
         let reopened = XiaTodayStore(fileURL: fileURL)
         let todo = try XCTUnwrap(reopened.items.first)
         XCTAssertEqual(todo.evidence, .history(entryID: summary.id, appBundleID: app, at: at))
+        let link = await history.latestChatEvidence(for: app, source: "screen", at: at)
+        XCTAssertEqual(link, todo.evidence)
+        let originals = await history.xiaOriginals(ids: [summary.id], apps: [app])
+        XCTAssertEqual(originals.filter { link?.matches($0) == true }.map(\.text), [message])
         XCTAssertEqual(todo.dueAt, expectedTime)
         XCTAssertEqual(todo.invitationPlace, fields["appointment_place"])
         XCTAssertFalse(try reopened.importInvitations(invitations, at: now))
         XCTAssertEqual(reopened.items.count, 1)
+        await history.delete(app: app)
+        let afterDeletion = await history.xiaOriginals(ids: [summary.id], apps: [app])
+        XCTAssertTrue(afterDeletion.isEmpty)
+        XCTAssertEqual(reopened.items.first?.id, todo.id)
     }
 
     func testSummaryKeepsUnanchoredRelativeTimeLiteral() throws {

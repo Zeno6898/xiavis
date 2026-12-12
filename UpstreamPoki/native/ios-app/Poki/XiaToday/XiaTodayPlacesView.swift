@@ -13,6 +13,15 @@ struct XiaTodayPlacesView: View {
     @State private var addingPlace = false
     @State private var choosingTrip = false
     @State private var configuring = false
+    @State private var mapPlace: XiaTodayPlace?
+    @State private var pendingPin: Pin?
+    @State private var proposedPin: Pin?
+
+    private struct Pin: Identifiable {
+        let place: XiaTodayPlace
+        let result: XiaTodayMapSearch.Result
+        var id: UUID { place.id }
+    }
     @State private var name = ""
     @State private var error: String?
 
@@ -35,6 +44,22 @@ struct XiaTodayPlacesView: View {
         }
         .sheet(isPresented: $choosingTrip) {
             XiaTravelTicketPicker(places: travelPlaces) { choosingTrip = false }
+        }
+        .sheet(item: $mapPlace, onDismiss: {
+            proposedPin = pendingPin
+            pendingPin = nil
+        }) { place in
+            XiaTodayMapSearch(query: place.label) { result in
+                pendingPin = Pin(place: place, result: result)
+            }
+        }
+        .alert(item: $proposedPin) { pin in
+            let address = [pin.result.name, pin.result.address].compactMap { $0 }.joined(separator: "\n")
+            return Alert(title: Text("用作「\(pin.place.label)」的到达地点？"),
+                         message: Text("\(address)\n将替换此地点原有的自动记录设置。由系统检测到达，范围约 500 米。"),
+                         primaryButton: .default(Text("启用到达检测")) {
+                             configure(pin.place.id, mode: .arrivals, pin: pin.result.coordinates)
+                         }, secondaryButton: .cancel(Text("取消")))
         }
         .alert("命名地点", isPresented: $addingPlace) {
             TextField("例如上海虹桥站", text: $name)
@@ -87,7 +112,11 @@ struct XiaTodayPlacesView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(place.label)
                             if let mode = lifecycle.mode(for: place.id) {
-                                Text(mode.label).font(.caption).foregroundStyle(.secondary)
+                                if let radius = lifecycle.radius(for: place.id) {
+                                    Text("到达检测 · 约 \(radius) 米").font(.caption).foregroundStyle(.secondary)
+                                } else {
+                                    Text(mode.label).font(.caption).foregroundStyle(.secondary)
+                                }
                             }
                         }
                         Spacer()
@@ -130,6 +159,7 @@ struct XiaTodayPlacesView: View {
             Button("确认已到达", systemImage: "location") { visit(place, kind: .arrival) }
             Button("确认已离开", systemImage: "arrow.up.right") { visit(place, kind: .departure) }
             Divider()
+            Button("在地图上选车站或机场", systemImage: "map") { mapPlace = place }
             Button("在当前位置设为到访地点", systemImage: "location.circle") { configure(place.id, mode: .visits) }
             Button("在这里开启行程到达检测", systemImage: "bell.circle") { configure(place.id, mode: .arrivals) }
             if lifecycle.mode(for: place.id) != nil {
@@ -157,12 +187,12 @@ struct XiaTodayPlacesView: View {
         }
     }
 
-    private func configure(_ placeID: UUID, mode: XiaTodayPlaceMode) {
+    private func configure(_ placeID: UUID, mode: XiaTodayPlaceMode, pin: XiaTodayCoordinates? = nil) {
         configuring = true
         error = nil
         Task {
             defer { configuring = false }
-            do { try await lifecycle.configureHere(placeID, mode: mode) }
+            do { try await lifecycle.configure(placeID, mode: mode, pin: pin) }
             catch { self.error = error.localizedDescription }
         }
     }

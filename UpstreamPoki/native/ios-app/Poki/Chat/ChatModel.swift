@@ -863,6 +863,7 @@ final class ChatModel {
         case .invalidTitle:
             return AppLocalization.text(LocalizedStringResource("Enter a to-do title of 1 to 280 characters."))
         case .created(let title):
+            XiaTodayLifecycle.shared.refreshReminders()
             return AppLocalization.text(LocalizedStringResource("Added to Today: \(title)"))
         case .storageUnavailable:
             return AppLocalization.text(LocalizedStringResource("Couldn’t save the to-do. Try again from Today."))

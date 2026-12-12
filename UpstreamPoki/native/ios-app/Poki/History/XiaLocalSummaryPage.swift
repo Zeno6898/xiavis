@@ -1,30 +1,72 @@
 import SwiftUI
 
+@MainActor
 struct XiaLocalSummaryPage: View {
+    @Environment(\.scenePhase) private var phase
     @ObservedObject private var capture = HistoryCapture.shared
     @ObservedObject private var lock = HistoryLock.shared
+    @State private var store = XiaTodayStore.shared
     @State private var rows: [XiaIndexedHistory] = []
     @State private var loaded = false
+    @State private var filter = ""
+    @State private var selected: XiaTodayItem?
+    @State private var reviewing: XiaInvitation?
 
     var body: some View {
         HistoryGate {
-            Group {
+            List {
+                Section {
+                    Picker("来源应用", selection: $filter) {
+                        Text("全部").tag("")
+                        Text("微信").tag("com.tencent.xin")
+                        Text("Zalo").tag("vn.com.vng.zingalo")
+                    }
+                    .pickerStyle(.segmented)
+                    NavigationLink("查看今天实际保存的文字") { XiaSourceActivity() }
+                } footer: {
+                    Text("最近 7 天内提取到的要点，最多显示 30 条。只读到菜单或没识别出要点时，仍可核对已保存的文字。")
+                }
                 if !loaded {
                     ProgressView("正在读取本地摘要")
                 } else if rows.isEmpty {
-                    ContentUnavailableView("最近 7 天没有摘要", systemImage: "text.alignleft",
-                                           description: Text("新采集记录里识别到的时间、地点等信息会显示在这里。"))
+                    ContentUnavailableView("最近 7 天没有匹配的摘要", systemImage: "text.alignleft")
                 } else {
-                    List(rows, id: \.id) { row in
-                        summary(row)
+                    ForEach(rows, id: \.id) { row in
+                        Section {
+                            summary(row)
+                            links(row)
+                        }
                     }
-                    .listStyle(.insetGrouped)
                 }
             }
+            .listStyle(.insetGrouped)
+            .refreshable { await load() }
         }
         .navigationTitle("本地摘要")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: "\(capture.changes) \(lock.canViewOnDevice)") { await load() }
+        .onChange(of: filter) { _, _ in rows = []; loaded = false }
+        .task(id: "\(capture.changes) \(lock.canViewOnDevice) \(phase) \(filter) \(HistoryCapture.accessRevision)") {
+            await load()
+        }
+        .sheet(item: $selected) { XiaTodayDetail(itemID: $0.id) }
+        .sheet(item: $reviewing) { XiaTodayQuickAdd(reviewing: $0) }
+    }
+
+    @ViewBuilder private func links(_ row: XiaIndexedHistory) -> some View {
+        let source: XiaTodayEvidence = row.source == "notification"
+            ? .notification(entryID: row.id, appBundleID: row.app, at: row.at)
+            : .history(entryID: row.id, appBundleID: row.app, at: row.at)
+        XiaEvidenceLink(evidence: source, label: row.preview ? "核对通知预览" : "核对原文", showStamp: false, showRelated: true)
+        ForEach(store.items.filter { $0.references(source) }) { item in
+            Button { selected = item } label: {
+                Label(item.title, systemImage: item.isCompleted ? "checkmark.circle" : "checklist")
+            }
+        }
+        ForEach(store.invitations.filter {
+            $0.evidence == source && $0.expiresAt > .now && XiaInvitationRefresh.sourceAllowed($0.evidence)
+        }) { invitation in
+            Button("待确认 · \(invitation.title)") { reviewing = invitation }
+        }
     }
 
     private func summary(_ row: XiaIndexedHistory) -> some View {
@@ -57,7 +99,7 @@ struct XiaLocalSummaryPage: View {
     }
 
     private func load() async {
-        guard lock.canViewOnDevice else {
+        guard phase == .active, lock.canViewOnDevice else {
             rows = []
             loaded = false
             return
@@ -65,11 +107,20 @@ struct XiaLocalSummaryPage: View {
         let now = Date()
         let since = Calendar.current.date(byAdding: .day, value: -7, to: now) ?? now
         let store = HistoryStore.shared
-        let observedApps = await store.apps()
-        let apps = Set(observedApps.map { $0.lowercased() })
+        if await XiaNotificationInbox.shared.drain() > 0 { capture.notificationHistoryChanged() }
+        let requested = filter
+        let revision = HistoryCapture.accessRevision
+        let apps: Set<String>
+        if requested.isEmpty {
+            let observedApps = await store.apps()
+            apps = Set(observedApps.map { $0.lowercased() })
+        } else {
+            apps = [requested]
+        }
         let indexed = await store.indexedHistory(from: since, to: now.addingTimeInterval(1),
-                                                before: .max, apps: apps, query: "", limit: 120)
-        guard lock.canViewOnDevice, !Task.isCancelled else { return }
+                                                before: .max, apps: apps, query: "", limit: 120, onlyWithFacts: true)
+        guard lock.canViewOnDevice, phase == .active, requested == filter,
+              revision == HistoryCapture.accessRevision, !Task.isCancelled else { return }
         rows = Array(indexed.filter { !$0.facts.topics.isEmpty || !$0.facts.fields.isEmpty || !$0.facts.leads.isEmpty }.prefix(30))
         loaded = true
     }

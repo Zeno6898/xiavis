@@ -1091,15 +1091,13 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
                     }
                     // An app the phone named only with its screen: one that is left out is
                     // dropped here, and its text goes no further.
-                    let named = match (app.as_str(), host.as_str()) {
-                        (_, Some(host)) => Some(host),
-                        (Some(app), None) if !ax::direct::is_web(app) => Some(app),
-                        _ => None,
-                    };
-                    if named.is_some_and(|named| policy().skips(named)) {
-                        look = Look::Skipped;
-                    } else {
-                        kept = Some((tree, summary));
+                    if let Some(named) = history_source(&summary, app.as_str(), host.as_str()) {
+                        if left_out(named) {
+                            look = Look::Skipped;
+                        } else {
+                            let title = title_of(&tree);
+                            kept = Some((tree, summary, title));
+                        }
                     }
                     line["snapshot_ms"] = json!(trace.snapshot_ms);
                     line["bytes"] = json!(trace.snapshot_bytes);
@@ -1108,8 +1106,8 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
                     // An app that has just come to the front, or one the run did not read last.
                     let fresh = arrived || (pid.is_some() && last_read.map(|(read, _)| read) != pid);
                     read = true;
-                    if let Some((_, summary)) = &kept {
-                        let text = hash_of(&summary["text"]);
+                    if let Some((_, summary, title)) = &kept {
+                        let text = screen_hash(app.as_str(), host.as_str(), title.as_str(), &summary["text"].to_string());
                         let changed = last_text != Some(text);
                         last_text = Some(text);
                         unchanged = if changed { 0 } else { unchanged + 1 };
@@ -1129,7 +1127,7 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
                     line["host"] = host;
                 }
                 match kept {
-                    Some((tree, summary)) => {
+                    Some((tree, summary, title)) => {
                         let changed = line["changed"] == true;
                         stats.good(took, gap, changed);
                         steady = 0;
@@ -1137,7 +1135,7 @@ async fn run(request: &Value, emit: impl Fn(Value), me: u64) -> Result<Value, Fa
                         // The capture loop asks for the text itself, and gets it only for a screen that changed.
                         if include_text && changed {
                             line["text"] = summary["text"].clone();
-                            line["title"] = title_of(&tree);
+                            line["title"] = title;
                         }
                         // The tree itself, compact, when the capture keeps trees: only for a changed screen.
                         if include_tree && changed {
@@ -1332,15 +1330,27 @@ impl RunStats {
     }
 }
 
-fn hash_of(value: &Value) -> u64 {
+// The same words in two apps or conversations are separate observations.
+fn screen_hash(app: Option<&str>, host: Option<&str>, title: Option<&str>, text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
-    value.to_string().hash(&mut hasher);
+    (app, host, title, text).hash(&mut hasher);
     hasher.finish()
 }
 
 fn front_name(summary: &Value) -> Value {
-    let app = if summary["front"].is_object() { &summary["front"] } else { &summary["applications"][0] };
-    bundle_name(&app["bundle_id"])
+    bundle_name(&summary["front"]["bundle_id"])
+}
+
+// A multi-app tree has merged text. Even a valid host cannot authorize its other pane.
+// Keep the owner attribution in sync with HistoryCapture.keep on iOS.
+fn history_source<'a>(summary: &Value, app: Option<&'a str>, host: Option<&'a str>) -> Option<&'a str> {
+    if summary["applications"].as_array().is_some_and(|apps| apps.len() > 1) {
+        return None;
+    }
+    match app {
+        Some(app) if !ax::direct::is_web(app) => Some(app),
+        _ => host.filter(|id| !ax::direct::is_web(id)),
+    }
 }
 
 /// A bundle id as the capture takes it, or null for anything that is not one.
@@ -1590,7 +1600,29 @@ mod tests {
         tree["applications"] = json!([{"name": "SpringBoard", "bundle_id": "com.apple.springboard", "pid": 60}, {"name": "Notes", "bundle_id": "com.apple.mobilenotes", "pid": 412}]);
         let summary = summarize(&tree, false);
         assert!(summary["front"].is_null());
-        assert_eq!(front_name(&summary), "com.apple.springboard");
+        assert!(front_name(&summary).is_null());
+        assert_eq!(history_source(&summary, None, Some("com.apple.mobilenotes")), None);
+        assert_eq!(history_source(&summary, Some("com.tencent.xin"), None), None);
+    }
+
+    #[test]
+    fn a_single_app_uses_its_own_identity_or_its_web_host() {
+        let summary = summarize(&tree(), false);
+        let app = front_name(&summary);
+        assert_eq!(history_source(&summary, app.as_str(), None), Some("com.apple.mobilenotes"));
+        assert_eq!(history_source(&summary, Some("com.apple.WebKit.WebContent"), Some("com.tencent.xin")), Some("com.tencent.xin"));
+        assert_eq!(history_source(&summary, Some("com.apple.WebKit.WebContent"), None), None);
+        assert_eq!(history_source(&summary, None, None), None);
+    }
+
+    #[test]
+    fn equal_messages_in_different_apps_or_chats_are_distinct_reads() {
+        let hash = |app, title| screen_hash(Some(app), None, Some(title), "今晚一起吃饭");
+        let zalo = hash("vn.com.vng.zingalo", "An");
+        assert_eq!(zalo, hash("vn.com.vng.zingalo", "An"));
+        assert_ne!(zalo, hash("com.tencent.xin", "An"));
+        assert_ne!(zalo, hash("vn.com.vng.zingalo", "Bình"));
+        assert_ne!(zalo, screen_hash(Some("vn.com.vng.zingalo"), None, Some("An"), "明天一起吃饭"));
     }
 
     #[test]

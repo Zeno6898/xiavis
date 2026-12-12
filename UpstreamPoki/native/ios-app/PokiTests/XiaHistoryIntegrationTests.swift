@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @testable import Poki
 
@@ -65,6 +66,110 @@ final class XiaHistoryIntegrationTests: XCTestCase {
         await store.delete(app: "com.tencent.xin")
         let removed = await store.chatActivity(from: start, to: start.addingTimeInterval(6))
         XCTAssertNil(removed["com.tencent.xin/screen"])
+    }
+
+    func testLatestChatEvidenceMatchesExactTimeSourceAndNewestNonemptyID() async throws {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let app = "com.tencent.xin"
+        store.add(at: at, app: app, title: "Demo", text: "First")
+        store.add(at: at, app: app.uppercased(), title: "Demo", text: "Second")
+        store.add(at: at, app: app, title: "Demo", text: "  \n\t")
+        store.add(at: at, app: "vn.com.vng.zingalo", title: "Demo", text: "Other app")
+        store.add(at: at.addingTimeInterval(0.0000005), app: app, title: "Demo", text: "Nearby")
+        let all = await store.entries(from: at, to: at.addingTimeInterval(1))
+        let wanted = try XCTUnwrap(all.first { $0.text == "Second" })
+        let hit = await store.latestChatEvidence(for: app, source: "screen", at: at)
+        XCTAssertEqual(hit, .history(entryID: wanted.id, appBundleID: wanted.app, at: at))
+        let wrong = await store.latestChatEvidence(for: app, source: "notification", at: at)
+        XCTAssertNil(wrong)
+        await store.deleteEverything()
+        let removed = await store.latestChatEvidence(for: app, source: "screen", at: at)
+        XCTAssertNil(removed)
+    }
+
+    func testSaveCallbacksRequirePermissionAtCommitAndSuccessfulSQL() async throws {
+        let app = "vn.com.vng.zingalo"
+        let permit = DispatchSemaphore(value: 1)
+        let first = HistoryStore(folder: folder.appendingPathComponent("denied")) { _, _ in
+            XCTFail("Revoked record scheduled invitation work")
+        }
+        first.add(at: Date(), app: app, title: "Demo", text: "今晚吃饭",
+                  canWrite: { permit.wait(timeout: .now()) == .success },
+                  onSaved: { XCTFail("Revoked record marked as saved") })
+        let revokedRows = await first.recent()
+        XCTAssertTrue(revokedRows.isEmpty)
+        first.close()
+        _ = await first.summaryGeneration()
+
+        // An ordinary file cannot be the database's parent directory.
+        let invalidFolder = folder.appendingPathComponent("file")
+        try Data([0]).write(to: invalidFolder)
+        let invalid = HistoryStore(folder: invalidFolder) { _, _ in XCTFail("Failed write scheduled extraction") }
+        invalid.add(at: Date(), app: app, title: "Demo", text: "今晚吃饭", onSaved: { XCTFail("SQL failure reported success") })
+        _ = await invalid.summaryGeneration()
+
+        let saved = expectation(description: "Committed page")
+        store.add(at: Date(), app: app, title: "Demo", text: "今晚吃饭", onSaved: { saved.fulfill() })
+        let rows = await store.recent()
+        XCTAssertEqual(rows.count, 1)
+        await fulfillment(of: [saved], timeout: 2)
+    }
+
+    func testLongZaloPageKeepsRecentInvitationAndDoesNotMixEarlierFields() async throws {
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let app = "vn.com.vng.zingalo"
+        let old = "明天吃饭\n地址：旧消息路123号\n"
+        let recent = "今晚在松林酒家吃饭"
+        let raw = old + String(repeating: "旧消息", count: 3000) + "\n" + recent
+        store.add(at: at, app: app, title: "测试联系人", text: raw)
+        for _ in 0..<3 { store.add(at: at, app: app, title: "Demo", text: "Hello") }
+        let end = at.addingTimeInterval(1)
+        let entries = await store.entries(from: at, to: end)
+        XCTAssertEqual(entries.first?.text, raw)
+        let candidates = await store.invitationEntries(since: at, notificationApps: [], screenApps: [app])
+        let candidate = try XCTUnwrap(candidates.first)
+        XCTAssertEqual(candidate.text, recent)
+        let found = try XCTUnwrap(XiaInvitation.read(candidate, now: end).first)
+        XCTAssertEqual(found.place, "松林酒家")
+        XCTAssertNil(found.address)
+        let summaries = await store.indexedHistory(from: at, to: end, before: .max, apps: [app],
+                                                   query: "", limit: 1, onlyWithFacts: true)
+        XCTAssertEqual(summaries.first?.id, candidate.id)
+        XCTAssertTrue(summaries.first?.facts.fields.contains { $0.value == "松林酒家" } == true)
+        let unfiltered = await store.indexedHistory(from: at, to: end, before: .max, apps: [app], query: "", limit: 1)
+        XCTAssertEqual(unfiltered.first?.id, entries.last?.id)
+    }
+
+    func testPreIndexChatBackfillRequiresAllowedSourceAndSafeOriginal() async throws {
+        _ = await store.size()
+        var db: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(folder.appendingPathComponent("history.sqlite").path, &db), SQLITE_OK)
+        guard let db else { return XCTFail("Opening temporary database failed") }
+        defer { sqlite3_close(db) }
+        let sql = """
+            INSERT INTO entries(at, app, title, text) VALUES
+                (1800000000, 'com.tencent.xin', 'Demo', '订单号 ABC123' || char(10) || '今晚在松林酒家吃饭'),
+                (1800000000, 'com.tencent.xin', 'Demo', '今晚吃饭 验证码 123456'),
+                (1800000000, 'vn.com.vng.zingalo', 'Demo', '今晚吃饭'),
+                (1800000000, 'com.tencent.xin', '', '');
+            """
+        XCTAssertEqual(sqlite3_exec(db, sql, nil, nil, nil), SQLITE_OK)
+        let app = "com.tencent.xin"
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        let wrong = await store.invitationEntries(since: at, notificationApps: [app], screenApps: [])
+        XCTAssertTrue(wrong.isEmpty)
+        let candidates = await store.invitationEntries(since: at, notificationApps: [], screenApps: [app])
+        XCTAssertEqual(candidates.map(\.text), ["订单号 ABC123\n今晚在松林酒家吃饭"])
+        let row = try XCTUnwrap(candidates.first)
+        let evidence = await store.xiaEvidence(id: row.id)
+        XCTAssertEqual(evidence?.app, app)
+        let repaired = await store.indexedHistory(from: at, to: at.addingTimeInterval(1), before: .max,
+                                                  apps: XiaInvitation.chatApps, query: "", limit: 10)
+        XCTAssertEqual(repaired.map(\.id), [row.id])
+        XCTAssertTrue(repaired.first?.facts.fields.allSatisfy { $0.kind.hasPrefix("appointment_") } == true)
+        await store.deleteEverything()
+        let deleted = await store.invitationEntries(since: at, notificationApps: [], screenApps: [app])
+        XCTAssertTrue(deleted.isEmpty)
     }
 
     func testNoOverlapAcrossChatsOrNotificationBoundaries() {

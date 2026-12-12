@@ -11,7 +11,9 @@ case "$edition" in
 esac
 [[ "$mode" == --check || "$mode" == build ]] && [[ $# -le 2 ]] || exit 2
 root="$(cd "$(dirname "$0")/.." && pwd)"
+source "$root/Scripts/xiavis-build-common.sh"
 if [[ "$mode" == build ]]; then
+  revision="$(git -C "$root" rev-parse HEAD)"
   [[ "$(uname -s)" == Darwin ]] || { echo 'An unsigned device build needs Xcode on macOS.' >&2; exit 1; }
   for tool in xcodegen xcodebuild xcrun rustup cargo ditto shasum; do command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }; done
   sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
@@ -20,17 +22,24 @@ if [[ "$mode" == build ]]; then
 fi
 work="$(mktemp -d "${TMPDIR:-/tmp}/xiavis.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
+src="$work/src"
 if [[ "$edition" == lab ]]; then
   git clone -q --depth 1 --branch app-0.5.4-beta.1 https://github.com/JosssphZhou/poki.git "$work/src"
   python3 "$root/PokiHistoryPreview/prepare.py" "$work/src"
   suites='ForegroundHistoryTests|PerformanceContractTests|LookDoTests'
 else
-  mkdir "$work/src"
-  git -C "$root" archive HEAD:UpstreamPoki | tar xf - -C "$work/src"
+  if [[ "$mode" == --check ]]; then
+    # Include the edits under review, including newly added test sources.
+    package="$root"
+  else
+    unpack_xiavis_full "$root" "$work" "$revision"
+    package="$work"
+  fi
+  src="$package/UpstreamPoki"
   suites='MemoryPagesTests|XiaAccessTests'
-  swift test --package-path "$root"
+  swift test --package-path "$package"
 fi
-cd "$work/src"
+cd "$src"
 swift test --package-path native/ios/PokiCore --filter "$suites"
 for dir in Poki PokiTests PokiUITests; do
   find "native/ios-app/$dir" -type f -name '*.swift' -print0 | xargs -0 swiftc -frontend -parse -enable-bare-slash-regex
@@ -40,14 +49,7 @@ if [[ "$mode" == --check ]]; then
   exit 0
 fi
 
-export RUSTUP_TOOLCHAIN=stable
-rustup target add aarch64-apple-ios
-native/launcher/fetch-idevice.sh
-cargo build --release --locked --target aarch64-apple-ios --manifest-path native/launcher/Cargo.toml
-native/codex-voice/build.sh build aarch64-apple-ios
-if [[ "$edition" == full ]]; then python3 native/ios-app/scripts/brand-xiavis.py; fi
-native/ios-app/scripts/make-assets.sh
-xcodegen generate --spec native/ios-app/project-external.yml
+prepare_xiavis_device "$edition"
 build="${XIA_BUILD:-$(date -u +%s)}"
 [[ "$build" =~ ^[0-9]+$ ]] || { echo 'XIA_BUILD must be a number.' >&2; exit 2; }
 xcodebuild -quiet build -project native/ios-app/PokiExternal.xcodeproj -scheme Poki \
@@ -75,7 +77,7 @@ python3 native/ios-app/scripts/export-signing.py "$app" external "$work/package/
 cd "$work/package"
 shasum -a 256 "$ipa" > SHA256SUMS
 shasum -a 256 -c SHA256SUMS
-printf 'Source %s\nEdition %s\nSDK %s\nVersion %s (%s)\n' "$(git -C "$root" rev-parse HEAD)" "$edition" "$sdk" "$version" "$build" > BUILD.txt
+printf 'Source %s\nEdition %s\nSDK %s\nVersion %s (%s)\n' "$revision" "$edition" "$sdk" "$version" "$build" > BUILD.txt
 xcodebuild -version >> BUILD.txt
 out="$root/build/xiavis-$edition-$build"
 mkdir -p "$root/build"

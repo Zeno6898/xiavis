@@ -150,6 +150,8 @@ final class ScreenHistoryTests: XCTestCase {
 
     func testALeftOutAppAndTheHomeScreenLeaveNothingInTheStore() async {
         let capture = HistoryCapture()
+        capture.enabled = true
+        defer { capture.enabled = false }
         capture.exclude("com.example.bank")
         let start = Date()
         XCTAssertFalse(capture.keep(read("com.example.bank", ["Balance", "12,480.00"])))
@@ -162,6 +164,10 @@ final class ScreenHistoryTests: XCTestCase {
 
     func testAFreshInstallLeavesOutPasswordsPaymentsMessagesAndAppleSignIn() async {
         let capture = HistoryCapture()
+        XCTAssertFalse(capture.keep(read("com.apple.mobilenotes", ["Before opt-in"])))
+        capture.enabled = true
+        defer { capture.enabled = false }
+        capture.listMode = .exclude
         for app in ["com.apple.MobileSMS", "com.tencent.xin", "com.apple.Passwords", "com.alipay.iphoneclient", "com.apple.AuthKitUIService"] {
             XCTAssertFalse(capture.keep(read(app, ["Your code is 482913"])), app)
         }
@@ -172,6 +178,8 @@ final class ScreenHistoryTests: XCTestCase {
 
     func testReadsWithoutABundleIDLeaveNothingInTheStore() async {
         let capture = HistoryCapture()
+        capture.enabled = true
+        defer { capture.enabled = false }
         let unknown = ["", "Notes", "no app name, pid 412", "com.example bank", "com..bank", ".com.bank", "com.bank.", "com.bank/app", "com.\u{94F6}\u{884C}"]
         for mode in HistoryCapture.ListMode.allCases {
             capture.listMode = mode

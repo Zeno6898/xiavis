@@ -161,7 +161,7 @@ struct RootView: View {
     enum HomeRoute: Hashable { case today, chat, session(String), voice, setup }
 
     private enum FeatureRoute: Hashable, Identifiable {
-        case senses, memory, places, connection, sessionPreview(String), travelPlan(UUID)
+        case senses, memory, places, connection, sessionPreview(String), travelPlan(UUID), todo(UUID)
         var id: Self { self }
     }
 
@@ -255,6 +255,8 @@ struct RootView: View {
             SetupSettingsPage(path: path).settingsPage()
         case .travelPlan(let id):
             XiaTravelPlanDetail(id: id)
+        case .todo(let id):
+            XiaTodayDetail(itemID: id, embedded: true)
         case .sessionPreview(let id):
             SessionView(id: id,
                         back: { if !path.wrappedValue.isEmpty { path.wrappedValue.removeLast() } },
@@ -407,10 +409,10 @@ struct RootView: View {
                 ChatGPTSignIn { resumeVoiceAfterSignIn = true }
             }
             .onChange(of: PokiEntry.shared.pending, initial: true) { takeEntry() }
-            .onChange(of: XiavisTravelEntry.shared.pending, initial: true) { takeTravelEntry() }
+            .onChange(of: XiavisNoticeEntry.shared.pending, initial: true) { takeNoticeEntry() }
             .onChange(of: scenePhase) {
                 takeEntry()
-                takeTravelEntry()
+                takeNoticeEntry()
             }
     }
 
@@ -598,14 +600,22 @@ struct RootView: View {
         if model.voice.canTalkLive { openLiveVoice() } else { MessageFieldAsk.shared.ask() }
     }
 
-    private func takeTravelEntry() {
-        guard scenePhase == .active, let id = XiavisTravelEntry.shared.take() else { return }
+    private func takeNoticeEntry() {
+        guard scenePhase == .active, let destination = XiavisNoticeEntry.shared.take() else { return }
         detailsOpen = false
         show(.today)
-        todayPath.append(FeatureRoute.places)
-        XiaTravelStore.shared.reloadIfNeeded()
-        if XiaTravelStore.shared.plans.contains(where: { $0.id == id }) {
-            todayPath.append(FeatureRoute.travelPlan(id))
+        switch destination {
+        case .todo(let id):
+            XiaTodayStore.shared.reloadIfNeeded()
+            if XiaTodayStore.shared.items.contains(where: { $0.id == id }) { todayPath.append(FeatureRoute.todo(id)) }
+        case .travel(let id):
+            todayPath.append(FeatureRoute.places)
+            XiaTravelStore.shared.reloadIfNeeded()
+            if XiaTravelStore.shared.plans.contains(where: { $0.id == id }) {
+                todayPath.append(FeatureRoute.travelPlan(id))
+            }
+        case .connection:
+            todayPath.append(FeatureRoute.connection)
         }
     }
 
