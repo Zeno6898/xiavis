@@ -219,7 +219,7 @@ final class HistoryStore: @unchecked Sendable {
                                       reliableRelativeDate: notificationTime == .systemReported)
             : []
         let parts = [title, subtitle, text].compactMap { $0 }
-        return XiaHistoryFacts.extract(parts, invitations: invitations)
+        return XiaHistoryFacts.extract(parts, invitations: invitations, singleRecord: true)
     }
 
     private static func refreshInvitations(app: String, text: String) {
@@ -266,16 +266,25 @@ final class HistoryStore: @unchecked Sendable {
     /// summaries stay. Past `summaryDays` (never less than `days`) everything goes. Over
     /// `megabytes`: the oldest trees go, then the oldest screen text with its 10 minute notes, then
     /// the oldest reads and summaries whole.
-    func prune(days: Int, summaryDays: Int = 0, megabytes: Int = 200) {
+    func prune(days: Int, summaryDays: Int = 0, megabytes: Int = 200, onChange: (@Sendable () -> Void)? = nil) {
         queue.async {
+            guard self.open(), let db = self.db else { return }
             let now = Date().timeIntervalSince1970
+            self.run("DELETE FROM record WHERE at < ?", [.real(now - 30 * 86_400)])
+            let before = sqlite3_total_changes64(db)
+            defer {
+                // Even if a summarizer ignores cancellation, it cannot write the expired text back.
+                if sqlite3_total_changes64(db) != before {
+                    self.generation = UUID()
+                    onChange?()
+                }
+            }
             let cut = now - Double(days) * 86_400
             let end = now - Double(max(days, summaryDays)) * 86_400
             self.run("UPDATE entries SET tree = NULL, title = '', text = '', notification_meta = NULL WHERE at < ? AND (tree IS NOT NULL OR title != '' OR text != '' OR notification_meta IS NOT NULL)", [.real(cut)])
             self.run("DELETE FROM notes WHERE start < ? AND start = CAST(start AS INTEGER)", [.real(cut)])
             self.run("DELETE FROM entries WHERE at < ?", [.real(end)])
             self.run("DELETE FROM notes WHERE start < ?", [.real(end)])
-            self.run("DELETE FROM record WHERE at < ?", [.real(now - 30 * 86_400)])
             let limit = Int64(megabytes) * 1_048_576
             var rounds = 0
             while self.bytesNow() > limit, rounds < 40 {
@@ -387,6 +396,28 @@ final class HistoryStore: @unchecked Sendable {
         }
     }
 
+    /// Newest nonempty saved page and notification per chat app. Activity never includes content.
+    func chatActivity(from start: Date, to end: Date) async -> [String: Date] {
+        let apps = XiaInvitation.chatApps.sorted()
+        guard !apps.isEmpty, start < end else { return [:] }
+        return await fetch {
+            let slots = Array(repeating: "?", count: apps.count).joined(separator: ", ")
+            let binds: [Bound] = [.real(start.timeIntervalSince1970), .real(end.timeIntervalSince1970)]
+                + apps.map(Bound.text)
+            let rows = self.rows("""
+                SELECT lower(app), source, MAX(at) FROM entries
+                WHERE at >= ? AND at < ? AND lower(app) IN (\(slots))
+                  AND ((source = 'screen' AND trim(text, char(9,10,13,32)) != '')
+                    OR (source = 'notification' AND (title != '' OR text != '')))
+                GROUP BY lower(app), source
+                """, binds) { statement in
+                (Self.string(statement, 0) + "/" + Self.string(statement, 1),
+                 Date(timeIntervalSince1970: sqlite3_column_double(statement, 2)))
+            }
+            return Dictionary(uniqueKeysWithValues: rows)
+        }
+    }
+
     /// Recent chat evidence, limited to enrolled chat apps and authorized collection sources.
     func invitationEntries(since start: Date, notificationApps: Set<String>, screenApps: Set<String>) async -> [HistoryEntry] {
         let sources = [("notification", notificationApps), ("screen", screenApps)].filter { !$0.1.isEmpty }
@@ -395,14 +426,19 @@ final class HistoryStore: @unchecked Sendable {
             let markers = Array(repeating: "?", count: apps.count).joined(separator: ",")
             return "(source = ? AND lower(app) IN (\(markers)))"
         }.joined(separator: " OR ")
-        let terms = ["吃", "约饭", "聚餐", "见面", "碰面", "会面", "开会", "面谈", "ăn ", "Ăn ", "gặp", "Gặp", "hẹn", "Hẹn", "họp", "Họp", "dùng bữa", "Dùng bữa"]
+        // Prefer the parser's own index, including Vietnamese case variants and
+        // decomposed accents. Keep a text fallback for older unindexed entries.
+        let terms = ["吃", "约饭", "约个饭", "约你饭", "约上你饭", "聚餐", "见面", "见个面", "碰面", "会面", "开会", "面谈",
+                     "ăn ", "Ăn ", "ĂN ", "gặp", "Gặp", "GẶP", "hẹn", "Hẹn", "HẸN", "họp", "Họp", "HỌP",
+                     "dùng bữa", "Dùng bữa", "DÙNG BỮA"]
         let termClauses = terms.map { _ in "instr(text, ?) > 0" }.joined(separator: " OR ")
         let values: [Bound] = [.real(start.timeIntervalSince1970)] + sources.flatMap { source, apps in
             [.text(source)] + apps.sorted().map(Bound.text)
         } + terms.map(Bound.text)
         let sql = """
             SELECT id, at, app, title, substr(text, 1, 8192), source, notification_meta FROM entries
-            WHERE at >= ? AND (\(appClauses)) AND (\(termClauses))
+            WHERE at >= ? AND (\(appClauses)) AND text != ''
+              AND (instr(xia_facts, '"appointment_type"') > 0 OR \(termClauses))
             ORDER BY at DESC, id DESC LIMIT 160
             """
         return await fetch { self.rows(sql, values, Self.entry) }
@@ -429,6 +465,7 @@ final class HistoryStore: @unchecked Sendable {
                     OR instr(lower(title || ' ' || text), 'booking') > 0
                     OR instr(lower(title || ' ' || text), 'ticket') > 0
                     OR instr(title || ' ' || text, 'vé') > 0
+                    OR instr(xia_facts, '"flight_number"') > 0
                 ) ORDER BY at DESC, id DESC LIMIT 200
                 """
             return self.rows(sql, values, Self.entry)
@@ -513,10 +550,11 @@ final class HistoryStore: @unchecked Sendable {
     }
 
     /// Entries kept and the file's size in bytes.
-    func size() async -> (entries: Int, bytes: Int64) {
+    func size() async -> (entries: Int, bytes: Int64, hasContent: Bool) {
         await fetch {
             let count = self.rows("SELECT COUNT(*) FROM entries") { Int(sqlite3_column_int64($0, 0)) }.first ?? 0
-            return (count, self.bytesNow())
+            let hasContent = count > 0 || self.any("SELECT 1 FROM notes UNION ALL SELECT 1 FROM record LIMIT 1")
+            return (count, self.bytesNow(), hasContent)
         }
     }
 

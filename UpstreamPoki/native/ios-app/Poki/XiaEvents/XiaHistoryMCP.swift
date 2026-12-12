@@ -41,7 +41,16 @@ enum XiaHistoryMCP {
         var last: Int64?
         var more = false
         for row in rowsAllowed {
-            let value = summary(row)
+            var value = summary(row)
+            // A long multibyte record must not turn the first page into an empty final response.
+            if packet("summaries", [value], cursor: String(row.id)).data().count > responseBytes {
+                var compact = metadata(id: row.id, app: row.app, at: row.at, source: row.source, preview: row.preview)
+                compact["truncated"] = .bool(true)
+                compact["topics"] = .array(row.facts.topics.map(JSON.string))
+                compact["fields"] = .array([])
+                compact["understood_leads"] = .array([])
+                value = .object(compact)
+            }
             let withRow = packet("summaries", response + [value], cursor: String(row.id))
             if response.count >= limit || withRow.data().count > responseBytes {
                 more = true
@@ -152,24 +161,11 @@ enum XiaHistoryMCP {
         value["scalar_offset"] = .number(Double(offset))
         if let notice = row.notification { value["time_basis"] = .string(notice.timeBasis.rawValue) }
         if label == "body", offset == 0, row.source == "screen", let previous {
-            let overlap = leadingOverlap(previous, row)
+            let overlap = XiaChatBoundary.leadingOverlap(previous, row)
             value["continuity"] = .string(overlap > 0 ? "matching_boundary" : "gap_or_boundary_unconfirmed")
             if overlap > 0 { value["overlap_leading_lines"] = .number(Double(overlap)) }
         }
         return .object(value)
-    }
-
-    private static func leadingOverlap(_ previous: HistoryEntry, _ current: HistoryEntry) -> Int {
-        guard previous.source == "screen", previous.app.caseInsensitiveCompare(current.app) == .orderedSame,
-              current.at.timeIntervalSince(previous.at) <= 300 else { return 0 }
-        let prior = previous.text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
-        let next = current.text.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }
-        let limit = min(prior.count, next.count, 40)
-        guard limit >= 2 else { return 0 }
-        return (2...limit).reversed().first { count in
-            let prefix = next.prefix(count)
-            return prior.suffix(count).elementsEqual(prefix) && prefix.filter { $0.count >= 12 }.count >= 2
-        } ?? 0
     }
 
     private static func rawFields(_ row: HistoryEntry) -> [(label: String, text: String)] {

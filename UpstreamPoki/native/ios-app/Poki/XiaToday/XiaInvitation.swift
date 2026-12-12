@@ -14,6 +14,9 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
     let expiresAt: Date
     let evidence: XiaTodayEvidence
     let confirmed: Bool
+    // Older versions keyed a named venue without the app or conversation.
+    // Only compare this key after checking the original conversation or evidence.
+    var legacyID: String? = nil
 
     var scheduleDateUnverified: Bool { scheduleDay == nil && dueAt == nil && !timeText.isEmpty }
 
@@ -43,9 +46,18 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
         let period: Period?
         let hour: Int?
         let minute: Int?
+        // Preserve Vietnamese accents and punctuation. Older contexts have only
+        // the folded thread name, so an old record can still match its own source.
+        var threadLabel: String? = nil
+
+        func sameConversation(as other: Context) -> Bool {
+            guard app == other.app, thread == other.thread else { return false }
+            if let threadLabel, let otherLabel = other.threadLabel { return threadLabel == otherLabel }
+            return true
+        }
 
         func matches(_ other: Context) -> Bool {
-            guard app == other.app, thread == other.thread, kind == other.kind, timeZone == other.timeZone,
+            guard sameConversation(as: other), kind == other.kind, timeZone == other.timeZone,
                   abs(observedAt.timeIntervalSince(other.observedAt)) < 12 * 3_600 else { return false }
             if let dayHint, let otherDay = other.dayHint, dayHint != otherDay { return false }
             if let placeKey, let otherPlace = other.placeKey, placeKey != otherPlace { return false }
@@ -128,6 +140,14 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
         let notification = entry.source == "notification"
         let reliableRelativeDate = notification && entry.notification?.timeBasis == .systemReported
         let sourceName = displayName(entry, isNotification: notification)
+        let app = entry.app.lowercased()
+        let thread = sourceName.map(normalize)
+        let threadLabel = sourceName.map {
+            $0.folding(options: [.caseInsensitive, .widthInsensitive], locale: nil)
+                .precomposedStringWithCanonicalMapping.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        }
+        // Length prefix keeps even a literal "|" in a chat name unambiguous.
+        let conversation = threadLabel.map { "chat:\($0.utf8.count):\($0)" } ?? "record:\(entry.source):\(entry.id)"
         let evidence: XiaTodayEvidence = notification
             ? .notification(entryID: entry.id, appBundleID: entry.app, at: entry.at)
             : .history(entryID: entry.id, appBundleID: entry.app, at: entry.at)
@@ -143,26 +163,28 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
             } else {
                 guard now.timeIntervalSince(entry.at) < 2 * duration else { return nil }
             }
-            let thread = sourceName.map(normalize)
             let placeKey = normalize(summary.place ?? summary.address ?? "")
-            let scope = placeKey.isEmpty ? entry.app.lowercased() + "|" + (thread ?? "") : placeKey
-            let matchKey = "\(summary.kind)|\(scope)|\(observation.clockKey)"
-            let id = summary.dueAt.map { "\(summary.kind)|\(scope)|\(Int($0.timeIntervalSince1970 / 60))" }
-                ?? "\(matchKey)|\(calendar.startOfDay(for: summary.day ?? entry.at).timeIntervalSince1970)|\(normalize(observation.dayText))"
-            // A notification preview can omit a nearby caveat. Keep it as a candidate until reviewed.
-            let confirmed = observation.accepted && entry.notification?.preview != true
+            let scope = "\(summary.kind)|\(app)|\(conversation)|\(placeKey)"
+            let legacyScope = placeKey.isEmpty ? app + "|" + (thread ?? "") : placeKey
+            let event = summary.dueAt.map { String(Int($0.timeIntervalSince1970 / 60)) }
+                ?? "\(observation.clockKey)|\(calendar.startOfDay(for: summary.day ?? entry.at).timeIntervalSince1970)|\(normalize(observation.dayText))"
+            let matchKey = "\(scope)|\(observation.clockKey)"
+            let id = "\(scope)|\(event)"
+            let legacyID = "\(summary.kind)|\(legacyScope)|\(event)"
+            // A preview or a page with no identifiable chat needs the owner's review.
+            let confirmed = observation.accepted && entry.notification?.preview != true && sourceName != nil
             let title = sourceName.map { "和\($0)\(summary.kind)" } ?? summary.kind
             let dayEnd = summary.day.flatMap { calendar.dateInterval(of: .day, for: $0)?.end }
-            let context = thread.flatMap { name in
-                name.isEmpty ? nil : Context(app: entry.app.lowercased(), thread: name, kind: summary.kind, observedAt: entry.at,
-                                              dayHint: observation.dayHint, placeKey: placeKey.isEmpty ? nil : placeKey,
-                                              timeZone: calendar.timeZone.identifier, period: observation.period,
-                                              hour: observation.hour, minute: observation.minute)
+            let context = thread.map { name in
+                Context(app: app, thread: name, kind: summary.kind, observedAt: entry.at,
+                        dayHint: observation.dayHint, placeKey: placeKey.isEmpty ? nil : placeKey,
+                        timeZone: calendar.timeZone.identifier, period: observation.period,
+                        hour: observation.hour, minute: observation.minute, threadLabel: threadLabel)
             }
             return Self(id: id, matchKey: matchKey, title: title, place: summary.place, address: summary.address,
                         scheduleDay: summary.day, context: context, timeText: summary.timeText,
                         dueAt: summary.dueAt, observedAt: entry.at, expiresAt: summary.dueAt ?? dayEnd ?? entry.at.addingTimeInterval(2 * duration),
-                        evidence: evidence, confirmed: confirmed)
+                        evidence: evidence, confirmed: confirmed, legacyID: legacyID)
         }
     }
 
@@ -372,11 +394,15 @@ struct XiaInvitation: Identifiable, Codable, Equatable, Sendable {
     }
 
     private static func displayName(_ entry: HistoryEntry, isNotification: Bool) -> String? {
-        let raw = isNotification ? entry.notification?.conversation ?? entry.notification?.sender ?? entry.title : entry.title
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidates: [String?] = isNotification
+            ? [entry.notification?.conversation, entry.notification?.sender, entry.title] : [entry.title]
         let appLabels = ["zalo", "wechat", "weixin", "微信", "聊天", "chat", "消息", "tin nhắn"]
-        return (1...32).contains(value.count) && !appLabels.contains(value.lowercased()) && !mayContainInvite(in: value) && !has(clock, in: value)
-            ? value : nil
+        for case let raw? in candidates {
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if (1...32).contains(value.count), !appLabels.contains(value.lowercased()),
+               !mayContainInvite(in: value), !has(clock, in: value) { return value }
+        }
+        return nil
     }
 
     private static func number(_ text: String) -> Int? {

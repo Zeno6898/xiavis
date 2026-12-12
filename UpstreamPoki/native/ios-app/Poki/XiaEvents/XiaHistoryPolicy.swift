@@ -62,8 +62,17 @@ struct XiaHistoryFacts: Codable, Hashable, Sendable {
     let fields: [Field]
     let leads: [String]
 
-    static func extract(_ parts: [String], invitations: [XiaInvitation.Summary] = []) -> Self {
+    static func extract(_ parts: [String], invitations: [XiaInvitation.Summary] = [], singleRecord: Bool = false) -> Self {
         let text = parts.joined(separator: "\n")
+        // Other callers group multiple screens. Never borrow confirmation, a gate or a flight
+        // number from a different record, or let generic order fields disclose a booking reference.
+        if singleRecord, let journey = XiaTravelTicket.journey(in: text), journey.kind == .flight {
+            var fields = [Field(kind: "flight_number", value: journey.service)]
+            if let terminal = journey.terminal { fields.append(Field(kind: "terminal", value: terminal)) }
+            if let counter = journey.checkInCounter { fields.append(Field(kind: "check_in_counter", value: counter)) }
+            if let gate = journey.gate { fields.append(Field(kind: "boarding_gate", value: gate)) }
+            return Self(topics: ["航班"], fields: fields, leads: [])
+        }
         var topics = topicTerms.compactMap { label, terms in
             terms.contains { text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil } ? label : nil
         }
@@ -94,9 +103,17 @@ struct XiaHistoryFacts: Codable, Hashable, Sendable {
 
     static func normalizedQuery(_ text: String) -> String {
         let folded = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        for (key, terms) in flightQueries where terms.contains(folded) { return key }
         let topic = topicTerms.first { $0.1.contains { $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) == folded } }
         return topic?.0 ?? text
     }
+
+    private static let flightQueries = [
+        ("flight_number", ["航班", "航班号", "flight", "flight number", "chuyen bay"]),
+        ("terminal", ["航站楼", "terminal", "nha ga"]),
+        ("check_in_counter", ["值机柜台", "check-in counter", "check-in desk", "quay lam thu tuc", "quay check-in"]),
+        ("boarding_gate", ["登机口", "gate", "boarding gate", "cua ra may bay", "cua len may bay"])
+    ]
 
     private static let topicTerms = [
         ("报价", ["报价", "询价", "báo giá", "quote", "quotation"]),

@@ -97,6 +97,8 @@ private struct XiaSourceSettings: View {
     @State private var summaries = false
     @State private var originals = false
     @State private var deleting = false
+    @State private var authorization: Task<Void, Never>?
+    @State private var authorizationFailed = false
 
     var body: some View {
         List {
@@ -105,9 +107,13 @@ private struct XiaSourceSettings: View {
             }
             Section {
                 Toggle("读页面", isOn: Binding(get: { capture.keeps(app.id) }, set: { allowed in
-                    capture.listMode = .include
-                    capture.included.removeAll { $0.caseInsensitiveCompare(app.id) == .orderedSame }
-                    if allowed { capture.included.append(app.id) }
+                    guard allowed != capture.keeps(app.id) else { return }
+                    switch (capture.listMode, allowed) {
+                    case (.include, true): capture.included.append(app.id)
+                    case (.include, false): capture.included.removeAll { $0.caseInsensitiveCompare(app.id) == .orderedSame }
+                    case (.exclude, true): capture.excluded.removeAll { $0.caseInsensitiveCompare(app.id) == .orderedSame }
+                    case (.exclude, false): capture.excluded.append(app.id)
+                    }
                 }))
                 Toggle("收通知", isOn: $notifications)
             } footer: {
@@ -120,12 +126,25 @@ private struct XiaSourceSettings: View {
                     LabeledContent("原文临时授权至", value: window.expiresAt.formatted(date: .omitted, time: .shortened))
                     Button("结束临时授权", role: .destructive) { originalAccess.revoke(app: app.id) }
                 } else if originals {
-                    Button("临时授权外部智能体读取原文 10 分钟") {
-                        originalAccess.authorize(app: app.id)
+                    Button("验证身份并授权读取原文 10 分钟") {
+                        let target = app.id
+                        authorizationFailed = false
+                        authorization = Task { @MainActor in
+                            let granted = await originalAccess.authorize(app: target)
+                            guard !Task.isCancelled else { return }
+                            authorizationFailed = !granted
+                            authorization = nil
+                        }
+                    }
+                    .disabled(originalAccess.isAuthorizing || authorization != nil || deleting)
+                    if authorizationFailed {
+                        Text("未获得临时授权。请保持手机解锁，检查权限后重试。")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
                     }
                 }
             } footer: {
-                Text("此操作为已连接的外部智能体开放此 App 的原文。锁屏、到期或关掉原文权限会撤销授权。")
+                Text("通过系统身份验证后，已连接的外部智能体可临时读取这一个 App 的原文。切换 App 后授权继续有效，锁屏、到期或关掉原文权限会撤销授权。")
             }
             Section {
                 Button("删除此 App 的全部记录", role: .destructive) {
@@ -151,6 +170,16 @@ private struct XiaSourceSettings: View {
             if !value { Task { await XiaNotificationInbox.shared.discard(app: app.id) } }
         }
         .onChange(of: summaries) { _, value in XiaHistoryPolicy.set(.summary, app: app.id, allowed: value) }
-        .onChange(of: originals) { _, value in XiaHistoryPolicy.set(.original, app: app.id, allowed: value) }
+        .onChange(of: originals) { _, value in
+            if !value { cancelAuthorization() }
+            XiaHistoryPolicy.set(.original, app: app.id, allowed: value)
+        }
+        .onDisappear { cancelAuthorization() }
+    }
+
+    private func cancelAuthorization() {
+        authorization?.cancel()
+        authorization = nil
+        authorizationFailed = false
     }
 }

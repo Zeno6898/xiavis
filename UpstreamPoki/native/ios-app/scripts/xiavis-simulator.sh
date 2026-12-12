@@ -19,8 +19,8 @@ if duo and ios:
             break
 ')
 if [[ -z "$runtime_and_type" ]]; then
-  echo "::warning::This runner has no available iPhone Duo simulator runtime."
-  exit 0
+  echo "::error::This runner has no available iPhone Duo simulator runtime."
+  exit 1
 fi
 read -r runtime device_type <<< "$runtime_and_type"
 
@@ -42,6 +42,10 @@ sources = {
     "sources: [PokiTests]": (
         "sources: [PokiTests/ProbeTests.swift, PokiTests/LoopbackMonitorTests.swift, "
         "PokiTests/XiaTravelTests.swift, PokiTests/XiaInvitationTests.swift, "
+        "PokiTests/XiaOriginalAccessTests.swift, "
+        "PokiTests/XiaHistoryIntegrationTests.swift, "
+        "PokiTests/HistoryTunnelWaitTests.swift, "
+        "PokiTests/HistoryAppNameLookupTests.swift, "
         "PokiTests/IsolatedTestStorage.swift, PokiTests/XiaRelayStatusTests.swift]"
     ),
     "sources: [PokiUITests]": "sources: [PokiUITests/XiavisTodayNavigationUITests.swift, PokiUITests/XiaTodayDetailsUITests.swift]",
@@ -83,6 +87,10 @@ xcodebuild test \
   -parallel-testing-enabled NO \
   -only-testing:PokiTests/ProbeTests -only-testing:PokiTests/LoopbackMonitorTests -only-testing:PokiTests/XiaTravelTests \
   -only-testing:PokiTests/XiaInvitationTests -only-testing:PokiTests/XiaRelayStatusTests \
+  -only-testing:PokiTests/XiaOriginalAccessTests \
+  -only-testing:PokiTests/XiaHistoryIntegrationTests \
+  -only-testing:PokiTests/HistoryTunnelWaitTests \
+  -only-testing:PokiTests/HistoryAppNameLookupTests \
   -only-testing:PokiUITests/XiavisTodayNavigationUITests -only-testing:PokiUITests/XiaTodayDetailsUITests \
   CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual \
   DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \

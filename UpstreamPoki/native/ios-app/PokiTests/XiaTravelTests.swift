@@ -61,6 +61,71 @@ final class XiaTravelTests: XCTestCase {
         XCTAssertNil(XiaTravelTicket.read(entry("行程取消，已出票", "车次＝G321，检票口，A-01")))
     }
 
+    func testTrilingualFlightFieldsMatchTheTicketAndShareOnlyWayfinding() throws {
+        for (title, body) in [
+            ("机票已确认", "航班号，VN123 航站楼：T2 值机柜台＝K01-K06 登机口 B12 座位 12F 订单号 ABC123"),
+            ("Booking confirmed", "Flight No. VN 123 Terminal T2 Check-in counters K01-K06 Gate B12 Seat 12F Order number ABC123"),
+            ("ĐẶT VÉ THÀNH CÔNG", "Chuyến bay VN123 Nhà ga T2 Quầy làm thủ tục K01-K06 Cửa ra máy bay B12 Ghế 12F")
+        ] {
+            let ticket = try XCTUnwrap(XiaTravelTicket.read(entry(title, body)))
+            XCTAssertEqual(ticket.checkInCounter, "K01-K06")
+            XCTAssertEqual(ticket.gate, "B12")
+            XCTAssertEqual(ticket.terminal, "T2")
+            XCTAssertEqual(ticket.seat, "12F")
+            let facts = XiaHistoryFacts.extract([title, body], singleRecord: true)
+            XCTAssertEqual(facts.topics, ["航班"])
+            XCTAssertEqual(facts.fields, [
+                .init(kind: "flight_number", value: "VN123"),
+                .init(kind: "terminal", value: "T2"),
+                .init(kind: "check_in_counter", value: "K01-K06"),
+                .init(kind: "boarding_gate", value: "B12")
+            ])
+        }
+        XCTAssertEqual(XiaHistoryFacts.normalizedQuery("Quầy làm thủ tục"), "check_in_counter")
+        XCTAssertEqual(XiaHistoryFacts.normalizedQuery("登机口"), "boarding_gate")
+        XCTAssertEqual(XiaHistoryFacts.normalizedQuery("Chuyến bay"), "flight_number")
+    }
+
+    func testUnsafeAndUnconfirmedFlightsDoNotCreateFlightFacts() {
+        for text in [
+            "Flight VN123 gate A23 quote USD 400",
+            "已出票 航班号 VN123 待确认",
+            "已出票 航班号 VN123 航班取消",
+            "已出票 航班号 VN123 验证码 996688",
+            "Ticket issued Flight VN123 payment pending",
+            "Ticket issued Flight VN123/VJ456",
+            "Ticket issued Flight VN123 Flight VN223",
+            "Đặt vé thành công Chuyến bay VN123 đã hủy",
+            "Đặt vé thành công Chuyến bay VN123 mã OTP 123456"
+        ] {
+            XCTAssertNil(XiaTravelTicket.read(entry("", text)), text)
+            XCTAssertFalse(XiaHistoryFacts.extract([text], singleRecord: true).fields.contains { $0.kind == "flight_number" }, text)
+        }
+        XCTAssertTrue(XiaHistoryFacts.extract(["Booking confirmed", "Flight VN123"]).fields.isEmpty)
+    }
+
+    func testConflictingOrUnknownDirectionsDoNotBecomeFields() throws {
+        for body in [
+            "Flight VN123 Gate A1 changed to Gate C2 Terminal 1 Terminal 2 Check-in desk A1 Check-in desk A2",
+            "Flight VN123 Gate TBD Terminal T1/T2 Check-in counters C01/C02/C03",
+            "航班 VN123 登机口 A1 改为 B2 值机柜台待定",
+            "Flight VN123 Gate A1 now C2 Terminal T1 / T2 Check-in desk A / B"
+        ] {
+            let facts = XiaHistoryFacts.extract(["已出票", body], singleRecord: true)
+            XCTAssertEqual(facts.fields, [.init(kind: "flight_number", value: "VN123")], body)
+        }
+    }
+
+    func testTicketSavedBeforeCounterSupportStillDecodes() throws {
+        let value = try XCTUnwrap(XiaTravelTicket.read(entry("机票已确认", "航班 VN123 值机柜台 A5")))
+        let data = try JSONEncoder().encode(value)
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "checkInCounter")
+        let old = try JSONDecoder().decode(XiaTravelTicket.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(old.service, value.service)
+        XCTAssertNil(old.checkInCounter)
+    }
+
     func testMatchesPlaceAndTimeAndOnlyOncePerPhase() throws {
         let departure = UUID()
         let destination = UUID()

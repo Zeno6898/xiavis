@@ -209,6 +209,7 @@ private struct XiaTravelTicketFields: View {
             if let coach = ticket.coach { LabeledContent("车厢", value: coach) }
         case .flight:
             if let terminal = ticket.terminal { LabeledContent("航站楼", value: terminal) }
+            if let counter = ticket.checkInCounter { LabeledContent("值机柜台", value: counter) }
         }
         LabeledContent("座位", value: ticket.seat ?? "票面未提供")
     }

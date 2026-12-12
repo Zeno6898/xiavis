@@ -21,6 +21,139 @@ final class XiaInvitationTests: XCTestCase {
                                   now: date(7, 11), calendar: calendar)
     }
 
+    private func dinner(_ id: Int64, app: String, name: String, notification: Bool = false,
+                        preview: Bool = false) throws -> XiaInvitation {
+        let metadata = notification
+            ? XiaNotificationMetadata(subtitle: nil, sender: name, conversation: " ", timeBasis: .systemReported, preview: preview)
+            : nil
+        let entry = HistoryEntry(id: id, at: date(7, 10), app: app, title: notification ? "Zalo" : name,
+                                 text: "12月8日晚上7点在青屿酒家吃饭，就这么定。",
+                                 source: notification ? "notification" : "screen", notification: metadata)
+        return try XCTUnwrap(XiaInvitation.read(entry, now: date(7, 11), calendar: calendar).first)
+    }
+
+    @MainActor
+    func testDinnerAtSameVenueIsSeparateAcrossChatsAndApps() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("today.json")
+        let store = XiaTodayStore(fileURL: url)
+        let zalo = "vn.com.vng.zingalo"
+        let screen = try dinner(1, app: zalo, name: "Thành")
+        let notification = try dinner(2, app: zalo.uppercased(), name: " THÀNH ", notification: true, preview: true)
+        let colleague = try dinner(3, app: zalo, name: "Thanh")
+        let wechat = try dinner(4, app: "com.tencent.xin", name: "Thành")
+        let wechatOther = try dinner(5, app: "com.tencent.xin", name: "同事乙")
+        XCTAssertEqual(screen.id, notification.id)
+        XCTAssertEqual(Set([screen, colleague, wechat, wechatOther].map(\.id)).count, 4)
+        let found = [notification, screen, colleague, wechat, wechatOther]
+        XCTAssertTrue(try store.importInvitations(found, at: date(7, 11)))
+        XCTAssertTrue(store.invitations.isEmpty)
+        let reopened = XiaTodayStore(fileURL: url)
+        XCTAssertFalse(try reopened.importInvitations(found, at: date(7, 11)))
+        XCTAssertEqual(reopened.items.compactMap(\.evidence), [screen, colleague, wechat, wechatOther].map(\.evidence))
+        XCTAssertEqual(reopened.pendingReminders(at: date(7, 11)).count, 4)
+    }
+
+    @MainActor
+    func testDismissalAndAnonymousPagesCannotHideAnotherChat() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = XiaTodayStore(fileURL: folder.appendingPathComponent("today.json"))
+        let app = "com.tencent.xin"
+        let first = try dinner(1, app: app, name: "甲", notification: true, preview: true)
+        let second = try dinner(2, app: app, name: "乙")
+        let anonymous = try dinner(3, app: app, name: "微信")
+        let untitled = try dinner(4, app: app, name: "")
+        let time = date(7, 11)
+        _ = try store.importInvitations([first], at: time)
+        try store.dismissInvitation(id: first.id)
+        let found = [first, second, anonymous, untitled]
+        XCTAssertTrue(try store.importInvitations(found, at: time))
+        XCTAssertFalse(try store.importInvitations(found, at: time))
+        XCTAssertEqual(store.items.map(\.evidence), [second.evidence])
+        XCTAssertEqual(Set(store.invitations.map(\.id)), [anonymous.id, untitled.id])
+        XCTAssertEqual(store.pendingReminders(at: time).count, 1)
+    }
+
+    @MainActor
+    func testLegacyVenueKeyKeepsOriginalTodoAndDoesNotAbsorbAnotherChat() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("today.json")
+        let app = "com.tencent.xin"
+        let first = try dinner(1, app: app, name: "Thành")
+        let second = try dinner(2, app: app, name: "Thanh")
+        let time = date(7, 11)
+        let old = XiaTodayStore(fileURL: url)
+        _ = try old.importInvitations([first], at: time)
+        let original = try XCTUnwrap(old.items.first)
+        try old.rename(id: original.id, title: "我改过的标题")
+        var state = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        var items = try XCTUnwrap(state["items"] as? [[String: Any]])
+        let legacyID = "吃饭|青屿酒家|\(Int(date(8, 19).timeIntervalSince1970 / 60))"
+        XCTAssertEqual(first.legacyID, legacyID)
+        items[0]["invitationID"] = legacyID
+        items[0]["invitationMatchKey"] = "吃饭|青屿酒家|19:0"
+        var context = try XCTUnwrap(items[0]["invitationContext"] as? [String: Any])
+        context.removeValue(forKey: "threadLabel")
+        items[0]["invitationContext"] = context
+        state["items"] = items
+        try JSONSerialization.data(withJSONObject: state).write(to: url)
+        let migrated = XiaTodayStore(fileURL: url)
+        XCTAssertTrue(try migrated.importInvitations([second, first], at: time))
+        XCTAssertEqual(migrated.items.count, 2)
+        XCTAssertEqual(migrated.items.first?.id, original.id)
+        XCTAssertEqual(migrated.items.first?.title, "我改过的标题")
+        XCTAssertEqual(migrated.items.last?.evidence, second.evidence)
+        XCTAssertFalse(try migrated.importInvitations([second, first], at: time))
+    }
+
+    @MainActor
+    func testLegacyVenueDismissalRequiresReviewInsteadOfCreatingOrHidingTodos() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("today.json")
+        let old = XiaTodayStore(fileURL: url)
+        let time = date(7, 11)
+        let dismissed = try dinner(1, app: "com.tencent.xin", name: "甲", notification: true, preview: true)
+        _ = try old.importInvitations([dismissed], at: time)
+        try old.dismissInvitation(id: dismissed.id)
+        var state = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let key = try XCTUnwrap(dismissed.legacyID)
+        state["invitationDecisions"] = [key: dismissed.expiresAt.timeIntervalSinceReferenceDate]
+        try JSONSerialization.data(withJSONObject: state).write(to: url)
+        let migrated = XiaTodayStore(fileURL: url)
+        let other = try dinner(2, app: "vn.com.vng.zingalo", name: "乙")
+        XCTAssertFalse(try migrated.importInvitations([dismissed, other], at: time))
+        XCTAssertTrue(migrated.items.isEmpty)
+        XCTAssertEqual(Set(migrated.invitations.map(\.id)), [dismissed.id, other.id])
+        try migrated.dismissInvitation(id: dismissed.id)
+        try migrated.confirmInvitation(id: other.id, title: other.title, dueAt: other.dueAt, at: time)
+        XCTAssertFalse(try migrated.importInvitations([dismissed, other], at: time))
+        XCTAssertTrue(migrated.invitations.isEmpty)
+        XCTAssertEqual(migrated.items.map(\.evidence), [other.evidence])
+    }
+
+    func testIndexedChineseAndVietnameseInvitationsReachToday() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let history = HistoryStore(folder: folder)
+        defer {
+            history.close()
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let app = "vn.com.vng.zingalo"
+        let messages = ["12月8日19:00约个饭", "12月8日19:00见个面", "12月8日19:00约你饭",
+                        "8 tháng 12 lúc 19h30 GẶP NHAU", "8 tháng 12 lúc 18h30 hỌp"]
+        for text in messages { history.add(at: date(7, 10), app: app, title: "同事", text: text) }
+        history.add(at: date(7, 10), app: "com.tencent.xin", title: "同事", text: messages[0])
+        let rows = await history.invitationEntries(since: date(7, 9), notificationApps: [], screenApps: [app])
+        XCTAssertEqual(rows.map(\.text), Array(messages.reversed()))
+        XCTAssertEqual(rows.flatMap { XiaInvitation.read($0, now: date(7, 11), calendar: calendar) }.count, messages.count)
+        let wrongSource = await history.invitationEntries(since: date(7, 9), notificationApps: [app], screenApps: [])
+        XCTAssertTrue(wrongSource.isEmpty)
+    }
+
     func testConfirmedChineseDinnerKeepsDateVenueAndSource() throws {
         let result = try XCTUnwrap(read("12月8日晚上7点在青屿酒家吃饭，就这么定。").first)
         XCTAssertTrue(result.confirmed)

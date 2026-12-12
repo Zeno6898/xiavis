@@ -83,6 +83,10 @@ struct XiaLocalSummaryPage: View {
         case "order_number": "订单号"
         case "pickup_number": "取餐码"
         case "train_number": "车次"
+        case "flight_number": "航班号"
+        case "terminal": "航站楼"
+        case "check_in_counter": "值机柜台"
+        case "boarding_gate": "登机口"
         case "deadline": "截止时间"
         default: "详情"
         }

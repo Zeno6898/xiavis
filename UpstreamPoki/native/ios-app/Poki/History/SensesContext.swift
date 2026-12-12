@@ -100,7 +100,9 @@ enum SensesContext {
         let instructions = """
         You answer one question about a person, from their habits on their iPhone and text that was \
         on its screen. Say a habit is a habit, not something they said. Answer in the language of the question, in at most 4 plain sentences, with only what \
-        the question asks for and only what the text shows. Never give message text, passwords, \
+        the question asks for and only what the text shows. Put the direct answer first, then add
+        supporting details if needed. When giving a time, use the iPhone's local time as shown in the
+        evidence. Never give message text, passwords, \
         codes, card or account numbers. When the question is about one post, video, article, page, \
         product or place, end with one more line, exactly as ITEM: APP NAME | its title as the screen \
         showed it. If the text does not answer the question, reply with the single word NONE and \

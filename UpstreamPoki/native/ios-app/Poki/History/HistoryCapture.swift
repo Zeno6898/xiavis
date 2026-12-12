@@ -150,7 +150,16 @@ final class HistoryCapture: ObservableObject {
 
     private func prune() {
         guard !loading else { return }
-        HistoryStore.shared.prune(days: retentionDays, summaryDays: summaryDays, megabytes: storageMegabytes)
+        HistoryStore.shared.prune(days: retentionDays, summaryDays: summaryDays, megabytes: storageMegabytes) { [weak self] in
+            // Stale remote answers must also stop before the phone shares their contents.
+            Self.sharingChanged()
+            Task { @MainActor in
+                guard let self else { return }
+                XiaInvitationRefresh.shared.schedule()
+                BacktapeNotes.shared.refreshVisible()
+                self.changes += 1
+            }
+        }
     }
 
     // MARK: State
@@ -228,13 +237,8 @@ final class HistoryCapture: ObservableObject {
     /// Asks the run whether its tunnel still answers, and waits for what it says. nil when no run
     /// is going or it did not say in time (a read under way is finished first).
     func tunnel(replace: Bool, within seconds: TimeInterval) async -> Tunnel? {
-        guard let check = askTunnel(replace: replace) else { return nil }
-        let asked = Date()
-        while Date().timeIntervalSince(asked) < seconds {
-            if let said = answer(to: check) { return said }
-            try? await Task.sleep(for: .milliseconds(50))
-        }
-        return answer(to: check)
+        guard !Task.isCancelled, let check = askTunnel(replace: replace) else { return nil }
+        return await HistoryTunnelWait.answer(within: seconds) { self.answer(to: check) }
     }
 
     // MARK: The log

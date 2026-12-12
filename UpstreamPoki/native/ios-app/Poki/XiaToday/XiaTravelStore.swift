@@ -18,34 +18,56 @@ struct XiaTravelTicket: Codable, Equatable, Identifiable, Sendable {
     let gate: String?
     let floor: String?
     let terminal: String?
+    let checkInCounter: String?
     let platform: String?
     let coach: String?
     let seat: String?
 
     static func read(_ entry: HistoryEntry) -> Self? {
         let body = [entry.title, entry.notification?.subtitle ?? "", entry.text].joined(separator: "\n")
-        guard !XiaHistoryPolicy.containsCredentials([body]) else { return nil }
-        guard matches(#"出票成功|已出票|订票成功|预订成功|订座确认|机票已确认|购票成功|购票.{0,20}成功|booking confirmed|ticket (?:issued|confirmed)|confirmed (?:booking|ticket)|vé đã xuất|đặt vé thành công"#, in: body),
-              !matches(#"出票失败|购票失败|订单取消|行程取消|航班取消|已取消|已退票|退票成功|待付款|booking (?:cancelled|canceled)|flight (?:cancelled|canceled)|ticket (?:refunded|cancelled|canceled)|đã hủy"#, in: body) else {
-            return nil
-        }
-
-        let flight = field(#"(?:航班(?:号码|号)?|flight(?: number)?|chuyến bay)\#(fieldSeparator)((?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4})(?![A-Z0-9])"#, in: body)
-        let rail = field(#"(?:车次|列车|train(?: number)?|mã tàu)\#(fieldSeparator)([A-Z]{0,2}\d{1,5})(?![A-Z0-9])"#, in: body)
-        let railFromNumber = matches(#"铁路|高铁|动车|检票口|12306"#, in: body)
-            ? field(#"(?<![A-Z0-9])([GDCKTZ]\d{1,5})(?![A-Z0-9])"#, in: body) : nil
-        guard flight == nil || (rail == nil && railFromNumber == nil),
-              let service = flight ?? rail ?? railFromNumber else { return nil }
-        let kind: Kind = flight == nil ? .rail : .flight
-        let gate = field(#"(?:检票口|登机口|gate|cửa ra máy bay)\#(fieldSeparator)([A-Z0-9]{1,7}(?:[-/][A-Z0-9]{1,7})?)(?![A-Z0-9/-])"#, in: body)
+        guard let journey = journey(in: body) else { return nil }
         let floor = field(#"(?:楼层|所在楼层|floor|tầng)\#(fieldSeparator)((?:B|F|L)?\d{1,2}(?:F|楼|层)?)(?![A-Z0-9])"#, in: body)
-        let terminal = field(#"(?:航站楼|terminal|nhà ga)\#(fieldSeparator)(T?\d{1,3})(?![A-Z0-9])"#, in: body)
         let platform = field(#"(?:站台(?:号)?|月台|platform)\#(fieldSeparator)([A-Z]?\d{1,3}[A-Z]?)(?![A-Z0-9])"#, in: body)
         let coach = field(#"(?:车厢(?:号)?|coach|toa)\#(fieldSeparator)(\d{1,3})(?![A-Z0-9])"#, in: body)
         let seat = field(#"(?:座位(?:号)?|座号|seat|ghế)\#(fieldSeparator)(\d{1,3}[A-Z]{0,2})(?![A-Z0-9])"#, in: body)
         return Self(id: entry.id, capturedAt: entry.at, app: entry.app, source: entry.source,
-                    kind: kind, service: service, gate: gate, floor: floor, terminal: terminal,
+                    kind: journey.kind, service: journey.service, gate: journey.gate, floor: floor,
+                    terminal: journey.terminal, checkInCounter: journey.checkInCounter,
                     platform: platform, coach: coach, seat: seat)
+    }
+
+    // The history index needs only public-facing wayfinding fields from one confirmed record.
+    // Names, booking references, seats and the original message stay out of this projection.
+    struct Journey {
+        let kind: Kind
+        let service: String
+        let gate: String?
+        let terminal: String?
+        let checkInCounter: String?
+    }
+
+    static func journey(in body: String) -> Journey? {
+        guard matches(#"出票成功|已出票|订票成功|预订成功|订座确认|机票已确认|购票成功|购票.{0,20}成功|\b(?:booking confirmed|ticket (?:issued|confirmed)|confirmed (?:booking|ticket))\b|vé đã xuất|đã xuất vé|đặt vé thành công"#, in: body),
+              !matches(#"失败|取消|未出票|未确认|待确认|未付款|待付款|待支付|退票|退款|改签中|\b(?:cancelled|canceled|refunded|refund|pending|unpaid|unconfirmed|not confirmed|not issued|awaiting payment|failed)\b|đã h[ủu]y|đã huỷ|hoàn vé|chưa (?:xuất|xác nhận|thanh toán)|chờ (?:xác nhận|thanh toán)"#, in: body),
+              !XiaHistoryPolicy.containsCredentials([body]) else { return nil }
+
+        let flights = values(#"(?:航班(?:号码|号)?|\bflight(?:\s+(?:number|no\.?))?|\bchuyến bay(?: số)?)\#(fieldSeparator)((?:[A-Z]{2}|[A-Z][0-9]|[0-9][A-Z])\s?[0-9]{2,4})(?![A-Z0-9])"#, in: body)
+        let rail = values(#"(?:车次|列车|\btrain(?: number)?|mã tàu)\#(fieldSeparator)([A-Z]{0,2}\d{1,5})(?![A-Z0-9])"#, in: body)
+        let railFromNumber = matches(#"铁路|高铁|动车|检票口|12306"#, in: body)
+            ? values(#"(?<![A-Z0-9])([GDCKTZ]\d{1,5})(?![A-Z0-9])"#, in: body) : []
+        let trains = rail.isEmpty ? railFromNumber : rail
+        guard flights.count + trains.count == 1, let service = flights.first ?? trains.first else { return nil }
+        let kind: Kind = flights.isEmpty ? .rail : .flight
+        // A second segment may be printed without repeating the Flight label.
+        if kind == .flight, matches(#"(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4}\s*(?:/|、|,|，|and|và)\s*(?:[A-Z]{2}|[A-Z]\d|\d[A-Z])\s?\d{2,4}\b"#, in: body) { return nil }
+
+        let gate = field(#"(?:检票口|登机口|\bgate\b|cửa (?:ra|lên) máy bay)\#(fieldSeparator)([A-Z]{0,2}[0-9]{1,3}[A-Z]?(?:[-/][A-Z]{0,2}[0-9]{1,3}[A-Z]?)?|[A-Z]{1,2}[-/][0-9]{1,3}[A-Z]?)\#(codeEnd)"#, in: body)
+        let terminal = field(#"(?:航站楼|\bterminal\b|nhà ga)\#(fieldSeparator)(T?\d{1,3}[A-Z]?)\#(codeEnd)"#, in: body)
+        let counter = kind == .flight
+            ? field(#"(?:值机柜台|办理登机柜台|\bcheck[ -]?in (?:counters?|desks?)\b|quầy (?:làm thủ tục|check[ -]?in))\#(fieldSeparator)([A-Z]{0,2}[0-9]{1,3}(?:[-/][A-Z]{0,2}[0-9]{1,3})?|[A-Z])\#(codeEnd)"#, in: body)
+            : nil
+        return Journey(kind: kind, service: service, gate: gate,
+                       terminal: terminal, checkInCounter: counter)
     }
 
     @MainActor
@@ -61,19 +83,26 @@ struct XiaTravelTicket: Codable, Equatable, Identifiable, Sendable {
     // Apply them only at that boundary so punctuation inside the captured ticket field survives.
     private static let fieldSeparator = #"\s*[:：,，=＝·#＃]?\s*"#
 
+    private static let codeEnd = #"(?![A-Z0-9/-]|[ \t]+[-/][ \t]*[A-Z0-9])"#
+
     private static func matches(_ pattern: String, in text: String) -> Bool {
         text.range(of: pattern, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func field(_ pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return nil }
+        guard !matches(pattern + #"\s*(?:→|->|改为|变更|更改|changed to|now\b|đổi thành)"#, in: text) else { return nil }
+        let options = values(pattern, in: text)
+        return options.count == 1 ? options.first : nil
+    }
+
+    private static func values(_ pattern: String, in text: String) -> Set<String> {
+        guard let regex = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive) else { return [] }
         let range = NSRange(text.startIndex..<text.endIndex, in: text)
         // A message that gives two different values cannot safely supply one of them.
-        let values = Set(regex.matches(in: text, range: range).compactMap { match -> String? in
+        return Set(regex.matches(in: text, range: range).compactMap { match -> String? in
             guard let group = Range(match.range(at: 1), in: text) else { return nil }
-            return text[group].trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            return text[group].filter { !$0.isWhitespace }.uppercased()
         })
-        return values.count == 1 ? values.first : nil
     }
 }
 

@@ -2,17 +2,23 @@ name: Build xiavis preview
 
 on:
   workflow_dispatch:
+    inputs:
+      edition:
+        description: Private app edition
+        type: choice
+        options: [full, lab]
+        default: full
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: ${{ github.event.repository.private == true && (github.event_name != 'push' || !contains(github.event.head_commit.message, '[poki-history-preview]')) }}
+    if: ${{ github.event.repository.private == true && inputs.edition != 'lab' && !contains(github.event.head_commit.message, '[poki-history-preview]') }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
-      XIA_VERSION: 0.3.0
+      XIA_VERSION: 0.3.1
       XIAVIS_SIM_ONLY: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[simulator only]') }}
       XIA_BUNDLE_ID: local.xiaminger.ios
       XIA_APP_GROUP: group.local.xiaminger.ios
@@ -120,8 +126,8 @@ jobs:
         working-directory: .
         run: swift test
 
-      - name: Test concurrent memory saves
-        run: swift test --package-path native/ios/PokiCore --filter MemoryPagesTests
+      - name: Test concurrent memory saves and Xiavis permissions
+        run: swift test --package-path native/ios/PokiCore --filter 'MemoryPagesTests|XiaAccessTests'
 
       - name: Build unsigned Release app
         if: env.XIAVIS_SIM_ONLY != 'true'
@@ -233,20 +239,20 @@ jobs:
           retention-days: 3
 
   poki-history-preview:
-    if: ${{ github.event.repository.private == true && github.event_name == 'push' && contains(github.event.head_commit.message, '[poki-history-preview]') }}
+    if: ${{ github.event.repository.private == true && (inputs.edition == 'lab' || contains(github.event.head_commit.message, '[poki-history-preview]')) }}
     runs-on: xcode-27
     timeout-minutes: 90
     env:
-      POKI_SOURCE_SHA: 99977e66148c5620f63b163eb128dc03434dd4a7
-      XIA_VERSION: 0.5.3
-      XIA_BUNDLE_ID: local.xiaminger.ios
-      XIA_APP_GROUP: group.local.xiaminger.ios
+      POKI_SOURCE_SHA: 794f2325079e43cf5602d40ab9d2987803773634
+      XIA_VERSION: 0.5.4
+      XIA_BUNDLE_ID: local.xiaminger.ios.beta
+      XIA_APP_GROUP: group.local.xiaminger.ios.beta
     steps:
-      - name: Check out the exact Poki 0.5.3 source
+      - name: Check out the exact Poki 0.5.4 Beta 1 source
         uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           repository: JosssphZhou/poki
-          ref: 99977e66148c5620f63b163eb128dc03434dd4a7
+          ref: 794f2325079e43cf5602d40ab9d2987803773634
           persist-credentials: false
 
       - name: Check out the private preview patch
@@ -262,60 +268,16 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$POKI_SOURCE_SHA"
           test "$(git -C private-preview rev-parse HEAD)" = "$GITHUB_SHA"
-          patch=private-preview/PokiHistoryPreview/poki-0.5.3.patch
-          git apply --check --whitespace=error -- "$patch"
-          git apply --whitespace=error -- "$patch"
+          python3 private-preview/PokiHistoryPreview/prepare.py .
 
-      - name: Apply the private xiavis app identity
+      - name: Test foreground capture and screen handling before packaging
+        shell: bash
+        run: swift test --package-path native/ios/PokiCore --filter 'ForegroundHistoryTests|PerformanceContractTests|LookDoTests'
+
+      - name: Set the isolated Lab build number
         id: preview-version
         shell: bash
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-
-          ios = Path("native/ios-app")
-          project = ios / "project-base.yml"
-          text = project.read_text(encoding="utf-8")
-          bundle = os.environ["XIA_BUNDLE_ID"]
-          group = os.environ["XIA_APP_GROUP"]
-          settings = {
-              "  bundleIdPrefix: nz.zheha.poki": f"  bundleIdPrefix: {bundle}",
-              "    POKI_BUNDLE_ID: nz.zheha.poki": f"    POKI_BUNDLE_ID: {bundle}",
-              "    POKI_APP_GROUP: group.nz.zheha.poki": f"    POKI_APP_GROUP: {group}",
-              "    POKI_DISPLAY_NAME: Poki": "    POKI_DISPLAY_NAME: xiavis",
-              "          - CFBundleURLName: nz.zheha.poki": f"          - CFBundleURLName: {bundle}",
-              "            CFBundleURLSchemes: [poki]": "            CFBundleURLSchemes: [xiaminger]",
-              "        CFBundleDisplayName: Poki": "        CFBundleDisplayName: xiavis",
-          }
-          for old, new in settings.items():
-              if text.count(old) != 1:
-                  raise SystemExit(f"Unexpected Poki project configuration: {old}")
-              text = text.replace(old, new)
-          project.write_text(text, encoding="utf-8")
-
-          localized = ios / "Poki/InfoPlist.xcstrings"
-          catalog = json.loads(localized.read_text(encoding="utf-8"))
-          for value in catalog["strings"]["CFBundleDisplayName"]["localizations"].values():
-              value["stringUnit"]["value"] = "xiavis"
-          localized.write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-          # Keep internal links in this edition without claiming the stock app's scheme.
-          for path in (*ios.rglob("*.swift"), *ios.rglob("*.xcstrings")):
-              source = path.read_text(encoding="utf-8")
-              converted = source.replace("poki://", "xiaminger://")
-              for old, new in (
-                  ('scheme = "poki"', 'scheme = "xiaminger"'),
-                  ('url.scheme == "poki"', 'url.scheme == "xiaminger"'),
-                  ('customScheme("poki")', 'customScheme("xiaminger")'),
-                  ('url.scheme?.lowercased() == "poki"', '["poki", "xiaminger"].contains(url.scheme?.lowercased() ?? "")'),
-              ):
-                  converted = converted.replace(old, new)
-              if converted != source:
-                  path.write_text(converted, encoding="utf-8")
-          PY
           printf 'build=%s\n' "$((3000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
 
       - name: Build the external unsigned preview
@@ -394,9 +356,9 @@ jobs:
                   assert path + "/embedded.mobileprovision" not in ipa.namelist()
                   assert not any(file.startswith(path + "/_CodeSignature/") for file in ipa.namelist())
               info = plistlib.loads(ipa.read(app + "/Info.plist"))
-              assert info["CFBundleDisplayName"] == "xiavis"
+              assert info["CFBundleDisplayName"] == "xiavis Lab"
               schemes = {scheme for item in info["CFBundleURLTypes"] for scheme in item["CFBundleURLSchemes"]}
-              assert schemes == {"xiaminger"}
+              assert schemes == {"xiavisbeta"}
           PY
           (cd out && shasum -a 256 -c SHA256SUMS)
           printf 'Private source %s\nPoki source %s\nVersion %s (%s)\n' \
@@ -405,7 +367,7 @@ jobs:
       - name: Upload the tested private preview
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: xiavis-poki-history-preview
+          name: xiavis-lab-poki-0.5.4-beta.1
           path: |
             out/Poki-external-unsigned.ipa
             out/Poki-signing.zip

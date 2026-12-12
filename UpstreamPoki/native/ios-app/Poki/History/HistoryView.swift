@@ -116,12 +116,10 @@ struct HistoryPage: View {
                             Text("最近保存页面 \(saved.formatted(date: .omitted, time: .shortened))")
                                 .foregroundStyle(.secondary)
                         }
-                        NavigationLink {
-                            XiaLocalSummaryPage()
-                        } label: {
-                            Label("本地摘要", systemImage: "text.alignleft")
+                        ViewThatFits(in: .horizontal) {
+                            HStack(spacing: 20) { historyLinks }
+                            VStack(alignment: .leading, spacing: 6) { historyLinks }
                         }
-                        .accessibilityIdentifier("senses.summaries")
                     }
                     .font(.footnote)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -153,6 +151,21 @@ struct HistoryPage: View {
         .task(id: "\(capture.changes) \(lock.canViewOnDevice)") { await load() }
     }
 
+    @ViewBuilder private var historyLinks: some View {
+        NavigationLink {
+            XiaLocalSummaryPage()
+        } label: {
+            Label("本地摘要", systemImage: "text.alignleft")
+        }
+        .accessibilityIdentifier("senses.summaries")
+        NavigationLink {
+            XiaSourceActivity()
+        } label: {
+            Label("微信与 Zalo", systemImage: "clock.badge.checkmark")
+        }
+        .accessibilityIdentifier("senses.chatActivity")
+    }
+
     private func load() async {
         guard lock.canViewOnDevice else { layout = BacktapeLayout(); loaded = false; return }
         await XiaNotificationInbox.shared.drain()
@@ -171,7 +184,7 @@ struct ScreenHistorySettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openURL) private var openURL
     @ObservedObject private var capture = HistoryCapture.shared
-    @State private var size: (entries: Int, bytes: Int64) = (0, 0)
+    @State private var size: (entries: Int, bytes: Int64, hasContent: Bool) = (0, 0, false)
     @State private var clearingInProgress = false
     @State private var cleared = 0
 
@@ -272,7 +285,7 @@ struct ScreenHistorySettingsView: View {
                 } label: {
                     Label("选择要清除的历史范围", systemImage: "trash")
                 }
-                .disabled(size.entries == 0 || clearingInProgress)
+                .disabled(!size.hasContent || clearingInProgress)
                 .accessibilityIdentifier("screenHistory.clear")
             }
         }

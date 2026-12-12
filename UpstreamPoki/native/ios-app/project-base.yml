@@ -31,7 +31,7 @@ settings:
     POKI_BUNDLE_ID: local.xiaminger.ios
     POKI_APP_GROUP: group.local.xiaminger.ios
     POKI_DISPLAY_NAME: xiavis
-    MARKETING_VERSION: "0.2.0"
+    MARKETING_VERSION: "0.3.1"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     # iPhone and iPad; on iPad (windows, Stage Manager) and on the iPhone Duo's inner display Poki

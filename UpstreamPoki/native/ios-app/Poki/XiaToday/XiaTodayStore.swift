@@ -207,17 +207,39 @@ final class XiaTodayStore {
         let decisions = previousDecisions.filter { $0.value > now }
         var itemsChanged = false
 
+        // Restore accents from the original record before comparing any other
+        // chat. The order of the new messages must not decide a legacy name.
+        for index in next.items.indices {
+            let item = next.items[index]
+            guard let id = item.invitationID, let context = item.invitationContext, context.threadLabel == nil,
+                  let source = found.first(where: { $0.evidence == item.evidence && $0.legacyID == id }),
+                  let label = source.context?.threadLabel else { continue }
+            next.items[index].invitationContext?.threadLabel = label
+            itemsChanged = true
+        }
+        for index in pending.indices where pending[index].legacyID == nil {
+            let old = pending[index]
+            if let source = found.first(where: { $0.evidence == old.evidence && $0.legacyID == old.id }) {
+                pending[index] = source
+            }
+        }
+
         for invitation in found where invitation.expiresAt > now {
             guard decisions[invitation.id] == nil else { continue }
+            // Older dismissals for a venue carry no chat identity. Don't silently
+            // suppress another chat or auto-create a previously dismissed reminder.
+            let legacyDismissed = invitation.legacyID.flatMap { decisions[$0] } != nil
+            if legacyDismissed, invitation.context?.placeKey == nil, invitation.context != nil { continue }
+            let mayConfirm = invitation.confirmed && !legacyDismissed
             let known = next.items.indices.filter { Self.matches(invitation, item: next.items[$0]) }
             let matchingPending = pending.indices.filter { Self.matches(invitation, proposal: pending[$0]) }
             if known.count == 1, let index = known.first {
-                if invitation.confirmed, Self.refine(&next.items[index], with: invitation, at: now) { itemsChanged = true }
+                if mayConfirm, Self.refine(&next.items[index], with: invitation, at: now) { itemsChanged = true }
                 if matchingPending.count == 1, let index = matchingPending.first { pending.remove(at: index) }
                 continue
             }
             // Multiple plausible items are kept separate. The owner can review the new proposal.
-            if invitation.confirmed, known.isEmpty, matchingPending.count <= 1 {
+            if mayConfirm, known.isEmpty, matchingPending.count <= 1 {
                 let prior = matchingPending.first.map { pending.remove(at: $0) }
                 let details = XiaTodayDetails(scheduleDay: invitation.scheduleDay ?? prior?.scheduleDay,
                                               scheduleText: invitation.timeText, invitationPlace: invitation.place ?? prior?.place,
@@ -231,7 +253,7 @@ final class XiaTodayStore {
                 let prior = pending[index]
                 let isMorePrecise = prior.dueAt == nil && invitation.dueAt != nil ||
                     prior.scheduleDay == nil && invitation.scheduleDay != nil || prior.place == nil && invitation.place != nil
-                if isMorePrecise { pending[index] = invitation }
+                if isMorePrecise || prior.id == invitation.legacyID { pending[index] = invitation }
             } else if !pending.contains(where: { $0.id == invitation.id }) {
                 pending.append(invitation)
             }
@@ -330,20 +352,22 @@ final class XiaTodayStore {
     }
 
     private static func matches(_ invitation: XiaInvitation, item: XiaTodayItem) -> Bool {
-        if item.invitationID == invitation.id || item.invitationAliases?.contains(invitation.id) == true { return true }
-        if let context = item.invitationContext, let incoming = invitation.context {
-            return context.matches(incoming)
+        guard let id = item.invitationID else { return false }
+        let exact = id == invitation.id || item.invitationAliases?.contains(invitation.id) == true
+        guard let context = item.invitationContext, let incoming = invitation.context else {
+            return item.evidence == invitation.evidence && (exact || id == invitation.legacyID)
         }
-        guard item.invitationMatchKey == invitation.matchKey else { return false }
-        if let due = invitation.dueAt { return item.dueAt.map { abs($0.timeIntervalSince(due)) < 60 } ?? false }
-        return abs(item.createdAt.timeIntervalSince(invitation.observedAt)) < 12 * 3_600
+        guard context.sameConversation(as: incoming) else { return false }
+        return exact || id == invitation.legacyID || context.matches(incoming)
     }
 
     private static func matches(_ invitation: XiaInvitation, proposal: XiaInvitation) -> Bool {
-        if invitation.id == proposal.id { return true }
-        if let incoming = invitation.context, let prior = proposal.context { return prior.matches(incoming) }
-        return proposal.matchKey == invitation.matchKey && (proposal.dueAt == nil || invitation.dueAt == nil)
-            && abs(proposal.observedAt.timeIntervalSince(invitation.observedAt)) < 12 * 3_600
+        let exact = invitation.id == proposal.id || proposal.id == invitation.legacyID
+        guard let incoming = invitation.context, let prior = proposal.context else {
+            return proposal.evidence == invitation.evidence && exact
+        }
+        guard prior.sameConversation(as: incoming) else { return false }
+        return exact || prior.matches(incoming)
     }
 
     private static func refine(_ item: inout XiaTodayItem, with invitation: XiaInvitation, at now: Date) -> Bool {
