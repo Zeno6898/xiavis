@@ -50,6 +50,21 @@ for target in ("PokiTests", "PokiUITests"):
     if not files:
         raise SystemExit(f"No xiavis tests found in {directory}")
     if target == "PokiTests":
+        # The composer and local chat tests share the launch, pairing and
+        # automation doubles with the upstream AppModel suite. Keep just the
+        # shared declarations in this generated project, without adding the
+        # independent upstream tests to xiavis's focused run.
+        source = (directory / "AppModelTests.swift").read_text(encoding="utf-8")
+        support, boundary, _ = source.partition("@MainActor\nfinal class AppModelTests: XCTestCase")
+        if not boundary or "XCTestCase" in support or any(
+            f"final class {name}:" not in support
+            for name in ("FakeLauncher", "FakePairing", "FakeAutomation")
+        ):
+            raise SystemExit("Review the shared AppModel test fixtures")
+        fixtures = project.parent / "GeneratedTestSupport" / "AppModelFixtures.swift"
+        fixtures.parent.mkdir(exist_ok=True)
+        fixtures.write_text(support, encoding="utf-8")
+        files.append(fixtures)
         files.extend(directory / name for name in (
             "ProbeTests.swift", "LoopbackMonitorTests.swift", "HistoryTunnelWaitTests.swift",
             "HistoryAppNameLookupTests.swift", "IsolatedTestStorage.swift",
@@ -57,7 +72,7 @@ for target in ("PokiTests", "PokiUITests"):
         ))
     if not all(path.is_file() for path in files):
         raise SystemExit("Missing a focused test source")
-    names = [str(path.relative_to(project.parent)) for path in files]
+    names = [path.relative_to(project.parent).as_posix() for path in files]
     old = f"sources: [{target}]"
     if text.count(old) != 1:
         raise SystemExit("Could not select xiavis's focused test sources: " + old)
