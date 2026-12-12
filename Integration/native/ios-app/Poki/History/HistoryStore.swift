@@ -56,7 +56,7 @@ final class HistoryStore: @unchecked Sendable {
         }) { app, text in
             HistoryStore.refreshInvitations(app: app, text: text)
         }
-    }
+    }()
 
     private let queue = DispatchQueue(label: "nz.zheha.poki.history-store", qos: .utility)
     private var db: OpaquePointer?

@@ -4,7 +4,7 @@ xiavis 0.3.1 使用 GitHub 公开仓库的标准 `xcode-27` 运行器。签名�
 
 ## 下载设备构建
 
-在 Actions 中选择 `Build xiavis`，在 `main` 手动选择 `full` 后才会构建设备包。`simulator` 仅验证模拟器。下载 `xiavis-unsigned-iOS` 并解压。未签名 IPA、校验值和 `BUILD.txt` 按公开资料处理，保留一天。报告包含提交、Xcode、iPhoneOS SDK、版本和可能的模拟器跳过原因。要求 iPhoneOS 27.1 或更新的 SDK。GitHub 的[标准运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories)在公开仓库享受[免费计算时间](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，存储和缓存另看用量。
+在 Actions 中选择 `Build xiavis`，在 `main` 手动选择 `full` 后才会构建设备包。`simulator` 仅验证模拟器。下载 `xiavis-unsigned-iOS` 并解压。未签名 IPA、校验值和 `BUILD.txt` 按公开资料处理，保留一天。报告包含提交、Xcode、iPhoneOS SDK、版本和模拟器验证链接。完整版的真机与模拟器任务独立执行，真机包校验成功便可下载。请另查同次构建的模拟器结果。要求 iPhoneOS 27.1 或更新的 SDK。GitHub 的[标准运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners#standard-github-hosted-runners-for-public-repositories)在公开仓库享受[免费计算时间](https://docs.github.com/en/billing/concepts/product-billing/github-actions)，存储和缓存另看用量。
 
 用 PowerShell 核对 IPA 哈希，输出应与随包的 `.sha256` 文件一致。
 

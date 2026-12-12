@@ -27,10 +27,14 @@ jobs:
       github.ref == 'refs/heads/main' &&
       (inputs.edition == 'full' || inputs.edition == 'simulator')
     runs-on: xcode-27
-    timeout-minutes: 90
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.edition == 'full' && '["device","simulator"]' || '["simulator"]') }}
     env:
       XIA_VERSION: 0.3.1
-      XIAVIS_SIM_ONLY: ${{ inputs.edition == 'simulator' }}
+      XIAVIS_SIM_ONLY: ${{ matrix.target == 'simulator' }}
       XIA_BUNDLE_ID: local.xiaminger.ios
       XIA_APP_GROUP: group.local.xiaminger.ios
     defaults:
@@ -149,10 +153,12 @@ jobs:
           xcodegen generate --spec native/ios-app/project-external.yml
 
       - name: Test the data package
+        if: matrix.target == 'device' || inputs.edition == 'simulator'
         working-directory: .
         run: swift test
 
       - name: Test concurrent memory saves and Xiavis permissions
+        if: matrix.target == 'device' || inputs.edition == 'simulator'
         run: swift test --package-path native/ios/PokiCore --filter 'MemoryPagesTests|XiaAccessTests|XiaDenseReadTests|LookDoTests|LocalRunnerTests'
 
       - name: Build unsigned Release app
@@ -219,30 +225,7 @@ jobs:
           printf 'Source commit %s\niPhoneOS SDK %s\nVersion %s (%s)\n' \
             "$GITHUB_SHA" "$XIA_IOS_SDK" "$XIA_VERSION" "$GITHUB_RUN_NUMBER" > BUILD.txt
           xcodebuild -version >> BUILD.txt
-
-      - name: Restore simulator libraries
-        id: simulator-cache
-        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            build/UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
-            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
-            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
-          key: public-simulator-v1-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('build/UpstreamPoki/native/launcher/**', 'build/UpstreamPoki/native/patches/**', 'build/UpstreamPoki/native/codex-voice/**', 'build/UpstreamPoki/desktop/**', 'build/UpstreamPoki/config/release-source.json', 'build/UpstreamPoki/deploy/cf-relay/worker.js') }}
-
-      - name: Test xiavis on an iPhone Duo simulator
-        id: duo-simulator
-        run: bash native/ios-app/scripts/xiavis-simulator.sh
-
-      - name: Save simulator libraries
-        if: steps.duo-simulator.outputs.libraries == 'true' && steps.simulator-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: |
-            build/UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
-            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
-            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
-          key: ${{ steps.simulator-cache.outputs.cache-primary-key }}
+          printf 'Duo simulator results: %s/%s/actions/runs/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> BUILD.txt
 
       - name: Upload unsigned device package
         if: env.XIAVIS_SIM_ONLY != 'true'
@@ -256,3 +239,29 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 1
+
+      - name: Restore simulator libraries
+        if: matrix.target == 'simulator'
+        id: simulator-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            build/UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
+          key: public-simulator-v1-${{ steps.toolchain.outputs.sdk }}-${{ steps.toolchain.outputs.rust }}-${{ hashFiles('build/UpstreamPoki/native/launcher/**', 'build/UpstreamPoki/native/patches/**', 'build/UpstreamPoki/native/codex-voice/**', 'build/UpstreamPoki/desktop/**', 'build/UpstreamPoki/config/release-source.json', 'build/UpstreamPoki/deploy/cf-relay/worker.js') }}
+
+      - name: Test xiavis on an iPhone Duo simulator
+        if: matrix.target == 'simulator'
+        id: duo-simulator
+        run: bash native/ios-app/scripts/xiavis-simulator.sh
+
+      - name: Save simulator libraries
+        if: ${{ !cancelled() && matrix.target == 'simulator' && steps.duo-simulator.outputs.libraries == 'true' && steps.simulator-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            build/UpstreamPoki/native/launcher/target/aarch64-apple-ios-sim/release/libpoki_launcher.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a
+            build/UpstreamPoki/build/codex-voice/aarch64-apple-ios-sim/target/aarch64-apple-ios-sim/release/libpoki_codex_voice.a.sha256
+          key: ${{ steps.simulator-cache.outputs.cache-primary-key }}
