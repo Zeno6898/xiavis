@@ -2,6 +2,10 @@
 
 一个私用的 iPhone App。首页「今天」可以用文字或听写新增待办，勾选完成后划线。原有 Poki 的感知、记忆、聊天、语音和设置入口沿用原生界面。
 
+## 0.3.1 完整版和 Poki 实验版
+
+已有待办、地点和行程请使用完整版。新版增加微信和 Zalo 分项采集时间、跨会话去重保护、机票值机柜台和独立原文身份验证。另有基于 Poki 0.5.4 Beta 1 的 **xiavis Lab**，用于验证新版原生控机期间的聊天感知和本机待办提炼。两者有独立的安装标识、数据库和授权规则。详见[版本选择、构建和验证](Docs/Poki054.md)。
+
 ## 安装到 Duo
 
 仓库保持私密。用 GitHub Actions 的 **Build xiavis preview** 构建，然后在 Windows 上用自己的 Apple 开发签名经 USB 安装。工程标识为 `local.xiaminger.ios`，主屏幕名称为「xiavis」。首次安装及更新详情见 [Windows 安装](Docs/WindowsDeployment.md)。
@@ -21,7 +25,8 @@
 
 | MCP 工具 | 返回 |
 | --- | --- |
-| `screen_history` | 按 App、时间、关键词查授权摘要和结构化字段，返回时间、来源类型和记录 ID |
+| `status` | 查看摘要、原文、待办读写的授权状态 |
+| `screen_history` / `screen_summaries` | 按 App、时间、关键词查授权摘要和结构化字段，返回时间、来源类型和记录 ID |
 | `screen_originals` | 按记录 ID 分页取已授权的逐段原文 |
 | `today_todos` | 今日、逾期和今天完成的待办 |
 | `create_todo` | 用幂等编号写入手机待办，可选时间、地点 ID 和来源记录 ID |

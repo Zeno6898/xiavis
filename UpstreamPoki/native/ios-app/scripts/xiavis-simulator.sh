@@ -19,8 +19,10 @@ if duo and ios:
             break
 ')
 if [[ -z "$runtime_and_type" ]]; then
-  echo "::error::This runner has no available iPhone Duo simulator runtime."
-  exit 1
+  echo "::warning::This runner has no available iPhone Duo simulator runtime."
+  if [[ "${XIAVIS_SIM_ONLY:-false}" == true ]]; then exit 1; fi
+  printf 'Duo simulator: NOT RUN (no compatible runtime)\n' >> "$RUNNER_TEMP/xia-senses-artifacts/BUILD.txt"
+  exit 0
 fi
 read -r runtime device_type <<< "$runtime_and_type"
 

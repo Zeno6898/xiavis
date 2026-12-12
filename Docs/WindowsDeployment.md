@@ -1,6 +1,6 @@
 # Windows 安装与云端维护
 
-xiavis v0.3.0 在私有仓库使用 GitHub 的 `xcode-27` 构建设备版 IPA，装到 iPhone 后显示为「xiavis」。在 Windows 端完成独立签名和安装后，可以在 App 里完成配对和连接。Windows 关机时，Codex Cloud 仍可修改代码并提交构建。
+xiavis v0.3.1 在私有仓库使用 GitHub 的 `xcode-27` 构建设备版 IPA，装到 iPhone 后显示为「xiavis」。在 Windows 端完成独立签名和安装后，可以在 App 里完成配对和连接。Windows 关机时，Codex Cloud 仍可修改代码并提交构建。
 
 ## 下载设备构建
 
