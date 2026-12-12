@@ -116,11 +116,12 @@ final class XiaDirectInvitationTests: XCTestCase {
         XCTAssertTrue(try store.importInvitations([early, later], at: now))
         XCTAssertEqual(store.items.map(\.id), [id])
         XCTAssertEqual(store.items.first?.invitationPlace, "青屿酒家")
-        XCTAssertEqual(store.items.first?.invitationContext?.hour, 18)
+        XCTAssertEqual(store.items.first?.suggestedClock, date(7, 18))
         XCTAssertTrue(store.pendingReminders(at: now).isEmpty)
         let reopened = XiaTodayStore(fileURL: file)
         XCTAssertFalse(try reopened.importInvitations([early, later], at: now))
         XCTAssertEqual(reopened.items.map(\.id), [id])
+        XCTAssertEqual(reopened.items.first?.suggestedClock, date(7, 18))
         XCTAssertTrue(reopened.pendingReminders(at: now).isEmpty)
 
         let anchored = try XCTUnwrap(read("12月7日18:00在青屿酒家吃饭，已确认。", id: 3).first)
